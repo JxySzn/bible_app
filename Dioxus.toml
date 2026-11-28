@@ -1,0 +1,11 @@
+[application]
+name = "bible-app"
+
+[web.app]
+title = "Bible"
+
+[web.watcher]
+reload_html = true
+watch_path = ["src", "assets"]
+
+[desktop]

@@ -1,0 +1,7 @@
+/* Local-only overrides. The site's own stylesheet is kept untouched so the
+ * reference and the app share identical rules; this file only re-points an
+ * absolute asset URL that Tailwind compiled into an exact class selector. */
+
+.app-verse-about-bg {
+  background-image: url("/assets/images/home/bg-verseAbout.png");
+}

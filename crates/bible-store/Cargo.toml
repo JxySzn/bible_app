@@ -1,0 +1,10 @@
+[package]
+name = "bible-store"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bible-core = { path = "../bible-core" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rusqlite = { version = "0.43", default-features = false, features = ["serialize"] }

@@ -1,0 +1,18 @@
+# Rust / Dioxus build output
+/target/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Generated reference artifacts (regenerate with `just fixtures` / `just diff`)
+/reference/fixtures/_cache/
+/reference/candidate/
+/reference/diff/
+
+# Local secrets and OS cruft
+.env
+.env.*
+!.env.example
+.DS_Store
+*.swp

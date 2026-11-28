@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Bible
+GenericName=Bible reader
+Comment=Offline Bible reader with a chapter reader and verse search
+Exec=bible-app
+Icon=bible-app
+Terminal=false
+Categories=Education;Literature;
+Keywords=bible;scripture;reader;
+StartupNotify=true

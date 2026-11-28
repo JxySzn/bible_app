@@ -1,0 +1,38 @@
+# Maintainer: jxyszn <jxyszn@users.noreply.github.com>
+# See packaging/README.md before submitting: the repo vendors assets captured
+# from bible.com; confirm redistribution rights first.
+pkgname=bible-app
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Unofficial offline Bible desktop app (Dioxus/WebKitGTK)'
+arch=('x86_64')
+url='https://github.com/jxyszn/bible_app'
+license=('custom:unknown')
+depends=('gtk3' 'webkit2gtk-4.1' 'xdotool' 'hicolor-icon-theme')
+makedepends=('rust' 'cargo' 'pkgconf' 'gtk3' 'webkit2gtk-4.1')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/jxyszn/bible_app/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/bible_app-$pkgver"
+  # The manganis asset linker is the Dioxus CLI. Install it locally rather
+  # than depending on a system-wide `dx`.
+  cargo install dioxus-cli --version 0.7.10 --locked --root "$srcdir/dx-root"
+}
+
+build() {
+  cd "$srcdir/bible_app-$pkgver"
+  export PATH="$srcdir/dx-root/bin:$PATH"
+  dx build --platform desktop --release
+}
+
+package() {
+  cd "$srcdir/bible_app-$pkgver"
+  local appdir=target/dx/bible-app/release/linux/app
+  install -Dm755 "$appdir/bible-app" "$pkgdir/usr/bin/bible-app"
+  cp -a "$appdir/assets" "$pkgdir/usr/share/bible-app/assets"
+  install -Dm644 packaging/bible-app.desktop \
+    "$pkgdir/usr/share/applications/bible-app.desktop"
+  install -Dm644 packaging/bible-app.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/bible-app.svg"
+}

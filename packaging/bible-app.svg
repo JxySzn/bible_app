@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Bible">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#C93D34"/>
+      <stop offset="1" stop-color="#7A2629"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#g)"/>
+  <path d="M26 32h30c6 0 9 3 9 9v55c0-5-3-8-9-8H26z" fill="#fff"/>
+  <path d="M102 32H72c-6 0-9 3-9 9v55c0-5 3-8 9-8h30z" fill="#f2e9e4"/>
+  <path d="M64 41v55" stroke="#7A2629" stroke-width="3"/>
+</svg>
