@@ -55,6 +55,12 @@ dx build --platform web      # used by the screenshot harness
 
 Build-time hooks for the harness: `BIBLE_SCREEN=reader` and `BIBLE_DARK=1`.
 
+Runtime hooks (web harness only): `?screen=reader&fixture=1`, `?picker=1`,
+`?search=love`, `?results=love`, `?dark=1`. These drive the book picker, the
+search suggestion panel and the full search-results screen for screenshots.
+`scripts/capture_app.sh` diffs all 20 screenshots (4 screens x 2 viewports x 2
+themes). Reference overlays are composed by `scripts/make_interaction_fixtures.py`.
+
 ## Data
 
 `scripts/build_bible_db.py` downloads `eng-web_usfm.zip` from ebible.org,
@@ -73,5 +79,6 @@ it is dev-only and is not shipped as app content.
 - [x] Dioxus shell, home and reader scaffolded
 - [x] App screenshots diffed to ≤0.05 % against references
 - [x] SQLite wired into the reader (desktop); the web bundle is harness-only
-- [x] Interactions: verse sheet, reader settings, book picker, search (live DOM observed via CDP; Note/Compare/Share are placeholders)
+- [x] Interactions: verse sheet, reader settings, canonical book picker, search suggestions and full results page (live DOM observed via CDP; Note/Compare/Share are placeholders)
+- [x] All `href="#"` controls are prevented from navigating; Escape and click-outside dismiss overlays
 - [x] Packaging: icon, `.desktop`, PKGBUILD (AUR publication still needs a tag + real checksum)

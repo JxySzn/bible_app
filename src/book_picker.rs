@@ -61,9 +61,17 @@ pub fn BookPicker(
             if is_open {
                 picker_book.set(book.read().clone());
                 chapters_view.set(false);
-                document::eval(SCROLL_SELECTED);
                 document::eval("document.querySelector('[role=dialog]')?.focus({preventScroll:true});");
             }
+        }
+    });
+
+    // Scroll after the selected book has actually rendered.
+    use_effect(move || {
+        let is_open = *open.read();
+        let _selected = picker_book.read();
+        if is_open {
+            document::eval(SCROLL_SELECTED);
         }
     });
 

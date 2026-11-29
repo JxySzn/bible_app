@@ -30,6 +30,13 @@ document.addEventListener('click', function (e) {
 }, true);
 "##;
 
+/// Escape closes whichever overlay is open, even when focus is on <body>.
+const ESCAPE_LISTENER: &str = r##"
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') dioxus.send(['escape']);
+});
+"##;
+
 fn main() {
     #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
     {
@@ -68,9 +75,19 @@ fn App() -> Element {
     let mut search = use_signal(|| None::<String>);
     let mut results_query = use_signal(|| String::new());
 
-    // The anchor guard is installed once, for the lifetime of the document.
-    use_hook(|| {
+    // Global listeners are installed once, for the lifetime of the document.
+    let escape_eval = use_hook(|| {
         let _ = document::eval(ANCHOR_GUARD);
+        document::eval(ESCAPE_LISTENER)
+    });
+    use_future(move || async move {
+        let mut receiver = escape_eval;
+        while let Ok(parts) = receiver.recv::<Vec<String>>().await {
+            if parts.first().map(String::as_str) == Some("escape") {
+                search.set(None);
+                books_open.set(false);
+            }
+        }
     });
 
     // Screenshot harness hooks. No query params in normal use, so this is a

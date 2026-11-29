@@ -76,13 +76,13 @@ fn Rail(screen: Signal<Screen>, dark: Signal<bool>) -> Element {
             nav { class: "flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-2 pbe-2 rail-collapsed:gap-1",
                 aria_label: "Main navigation",
                 NavItem {
-                    active: current == Screen::Home,
+                    active: current == Screen::Home || current == Screen::SearchResults,
                     icon: icons::HOME,
                     label: "Home",
                     onselect: move |_| screen.set(Screen::Home),
                 }
                 NavItem {
-                    active: current == Screen::Reader || current == Screen::SearchResults,
+                    active: current == Screen::Reader,
                     icon: icons::BIBLE,
                     label: "Bible",
                     onselect: move |_| screen.set(Screen::Reader),
@@ -180,7 +180,7 @@ fn TopBar(
                         }
                     }
                 }
-                if *screen.read() == Screen::Home {
+                if *screen.read() == Screen::Home || *screen.read() == Screen::SearchResults {
                     div { class: "flex shrink-0 peer-not-empty:hidden",
                         span { class: "relative inline-flex shrink-0",
                             a {
