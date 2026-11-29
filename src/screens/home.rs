@@ -70,10 +70,16 @@ pub fn Home(screen: Signal<Screen>) -> Element {
                         }
                         div { class: "flex justify-center gap-6 md:justify-start",
                             a { class: BTN_FILLED, href: "#",
-                                onclick: move |_| screen.set(Screen::Reader),
+                                onclick: move |evt| {
+                                    evt.prevent_default();
+                                    screen.set(Screen::Reader);
+                                },
                                 span { "Start Reading" }
                             }
-                            a { class: BTN_STROKED, href: "#", span { "Listen" } }
+                            a { class: BTN_STROKED, href: "#",
+                                onclick: move |evt| evt.prevent_default(),
+                                span { "Listen" }
+                            }
                         }
                     }
                     div { class: "flex-1 flex-col rounded-24 bg-surface-primary px-6 py-12 md:rounded-16 md:px-16 md:py-16",
@@ -82,6 +88,10 @@ pub fn Home(screen: Signal<Screen>) -> Element {
                             "Encouragement from Scripture. For you."
                         }
                         a { class: format!("mx-auto flex w-max font-aktiv-grotesk md:mx-0 {BTN_FILLED}"), href: "#",
+                            onclick: move |evt| {
+                                evt.prevent_default();
+                                screen.set(Screen::Reader);
+                            },
                             span { "Read Now" }
                         }
                     }
@@ -94,7 +104,10 @@ pub fn Home(screen: Signal<Screen>) -> Element {
                     ul { class: "mx-auto mbs-8 flex max-w-container-md flex-wrap justify-center gap-2",
                         for topic in TOPICS {
                             li {
-                                a { class: CHIP, href: "#", span { "{topic}" } }
+                                a { class: CHIP, href: "#",
+                                    onclick: move |evt| evt.prevent_default(),
+                                    span { "{topic}" }
+                                }
                             }
                         }
                     }

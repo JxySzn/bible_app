@@ -28,11 +28,6 @@ const HL_BTN: &str = "flex h-14 min-w-14 flex-1 items-center justify-center roun
 const POPOVER: &str = "z-popover flex w-[90vw] flex-col overflow-hidden rounded-24 bg-surface-elevated-primary shadow-light-4 md:w-[360px] dark:shadow-dark-4";
 const SEG_BTN: &str = "flex h-12 flex-1 items-center justify-center rounded-4 font-medium";
 const SWITCH_ROW: &str = "cursor-pointer select-none flex w-full flex-row items-center gap-4 rounded-4 bg-surface-elevated-secondary py-3 px-4";
-const DIALOG: &str = "relative z-modal";
-const DIALOG_PANEL: &str = "flex size-full overflow-hidden bg-surface-elevated-primary md:h-[min(672px,calc(100vh-32px))] md:w-[min(800px,calc(100vw-32px))] md:rounded-24 md:shadow-light-8 dark:md:shadow-dark-8";
-const BOOK_BTN: &str = "flex min-h-12 w-full items-center rounded-12 text-start text-20 font-medium py-2 px-4 md:rounded-8";
-const CHAPTER_LINK: &str = "flex min-h-14 items-center justify-center rounded-8 text-17 font-bold text-primary no-underline hover:bg-gray-20 dark:hover:bg-gray-35";
-
 const HIGHLIGHTS: [(&str, &str); 5] = [
     ("fffe00", "rgb(255, 254, 0)"),
     ("5dff79", "rgb(93, 255, 121)"),
@@ -67,62 +62,22 @@ fn js_string(value: &str) -> String {
     out
 }
 
-/// Neighbouring chapter, crossing book boundaries in canonical order.
-fn adjacent(book: &str, number: u16) -> (Option<(String, u16)>, Option<(String, u16)>) {
-    let books = bible_store::books("web");
-    let chapters = bible_store::chapters("web", book);
-    let Some(idx) = books.iter().position(|b| b.usfm == book) else {
-        return (None, None);
-    };
-    let prev = if number > 1 && chapters.iter().any(|c| c.number == number - 1) {
-        Some((book.to_owned(), number - 1))
-    } else if idx > 0 {
-        let before = &books[idx - 1].usfm;
-        let list = bible_store::chapters("web", before);
-        list.last().map(|c| (before.clone(), c.number))
-    } else {
-        None
-    };
-    let next = if chapters.iter().any(|c| c.number == number + 1) {
-        Some((book.to_owned(), number + 1))
-    } else if let Some(after) = books.get(idx + 1) {
-        let list = bible_store::chapters("web", &after.usfm);
-        list.first().map(|c| (after.usfm.clone(), c.number))
-    } else {
-        None
-    };
-    (prev, next)
-}
-
 #[component]
 pub fn Reader(
     screen: Signal<Screen>,
     fixture: Signal<bool>,
-    jump: Signal<Option<(String, u16)>>,
+    book: Signal<String>,
+    number: Signal<u16>,
+    books_open: Signal<bool>,
 ) -> Element {
     let _ = screen;
-    let mut book = use_signal(|| "GEN".to_owned());
-    let mut number = use_signal(|| 1u16);
-
     let mut settings_open = use_signal(|| false);
-    let mut picker_open = use_signal(|| false);
-    let mut picker_book = use_signal(|| "GEN".to_owned());
     let mut selected = use_signal(|| None::<(String, String)>);
     let mut highlight = use_signal(|| None::<&'static str>);
     let mut font_size = use_signal(|| 18u16);
     let mut serif = use_signal(|| true);
     let mut footnotes = use_signal(|| true);
     let mut numbers = use_signal(|| true);
-
-    // Search results from the top bar ask us to open a chapter.
-    use_effect(move || {
-        let incoming = jump.read().clone();
-        if let Some((b, n)) = incoming {
-            jump.set(None);
-            book.set(b);
-            number.set(n);
-        }
-    });
 
     let eval = use_hook(|| document::eval(VERSE_LISTENER));
     use_future(move || async move {
@@ -172,7 +127,7 @@ pub fn Reader(
     let (prev, next) = if use_fixture {
         (None, None)
     } else {
-        adjacent(&current_book, current_number)
+        bible_store::adjacent(&current_book, current_number)
     };
     let go_prev = prev.clone();
     let go_next = next.clone();
@@ -188,14 +143,6 @@ pub fn Reader(
         format!("font-family:{family};font-size:{}px", *font_size.read())
     };
 
-    let canonical: Vec<(String, String)> = bible_store::books("web")
-        .into_iter()
-        .filter(|b| bible_store::book_title(&b.usfm).is_some())
-        .map(|b| (b.usfm, b.name))
-        .collect();
-    let picked = picker_book.read().clone();
-    let picked_title = bible_store::book_title(&picked).unwrap_or("Bible").to_owned();
-    let chapter_list = bible_store::chapters("web", &picked);
     let selected_ref = selected.read().clone();
     let verse_title = selected_ref.as_ref().map(|(usfm, _)| {
         let label = usfm.rsplit('.').next().unwrap_or("1");
@@ -208,7 +155,10 @@ pub fn Reader(
                 div { class: "mx-auto w-full max-w-[600px] pt-4",
                     div { class: TOOLBAR,
                         a { class: CHAPTER_BTN, href: "#",
-                            onclick: move |_| picker_open.set(true),
+                            onclick: move |evt| {
+                                evt.prevent_default();
+                                books_open.set(true);
+                            },
                             "{title} {current_number}"
                             span { dangerous_inner_html: icons::CARET }
                         }
@@ -234,7 +184,7 @@ pub fn Reader(
                                         class: "flex size-10 shrink-0 items-center justify-center rounded-32 bg-transparent text-primary p-0 hover:bg-gray-50/5",
                                         r#type: "button", aria_label: "Close",
                                         onclick: move |_| settings_open.set(false),
-                                        span { dangerous_inner_html: icons::COLLAPSE }
+                                        span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::CLOSE }
                                     }
                                 }
                                 div { class: "flex flex-col gap-4 px-2",
@@ -311,7 +261,8 @@ pub fn Reader(
             div { class: "pointer-events-auto",
                 a { class: NAV_BTN, href: "#", aria_label: "Previous Chapter",
                     aria_disabled: if prev.is_none() && !use_fixture { "true" } else { "false" },
-                    onclick: move |_| {
+                    onclick: move |evt| {
+                        evt.prevent_default();
                         if let Some((b, n)) = go_prev.clone() {
                             book.set(b);
                             number.set(n);
@@ -325,7 +276,8 @@ pub fn Reader(
             div { class: "pointer-events-auto",
                 a { class: NAV_BTN, href: "#", aria_label: "Next Chapter",
                     aria_disabled: if next.is_none() && !use_fixture { "true" } else { "false" },
-                    onclick: move |_| {
+                    onclick: move |evt| {
+                        evt.prevent_default();
                         if let Some((b, n)) = go_next.clone() {
                             book.set(b);
                             number.set(n);
@@ -347,7 +299,7 @@ pub fn Reader(
                                 class: "relative inline-flex items-center justify-center rounded-full size-12 text-primary hover:bg-button-ghost-hovered-fill",
                                 r#type: "button", aria_label: "Cancel",
                                 onclick: move |_| selected.set(None),
-                                span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::COLLAPSE }
+                                span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::CLOSE }
                             }
                         }
                         div { class: "px-6",
@@ -389,55 +341,6 @@ pub fn Reader(
                                         selected.set(None);
                                     },
                                     span { class: "max-w-full truncate", "{label}" }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if *picker_open.read() {
-                div { class: DIALOG,
-                    div { class: "fixed inset-0 bg-overlay-light", aria_hidden: "true",
-                        onclick: move |_| picker_open.set(false),
-                    }
-                    div { class: "pointer-events-none fixed inset-0 flex md:items-center md:justify-center md:px-8 md:py-8",
-                        div { class: "{DIALOG_PANEL} pointer-events-auto",
-                            div { class: "flex h-full min-h-0 w-full flex-col overflow-hidden",
-                                div { class: "flex shrink-0 items-center bg-surface-elevated-primary py-4 ps-6 pe-4",
-                                    p { class: "text-25 leading-[1.2] font-bold text-primary", "Books" }
-                                    button {
-                                        class: "flex size-10 shrink-0 items-center justify-center rounded-[9999px] bg-transparent text-primary ms-auto",
-                                        r#type: "button", aria_label: "Cancel",
-                                        onclick: move |_| picker_open.set(false),
-                                        span { dangerous_inner_html: icons::COLLAPSE }
-                                    }
-                                }
-                                div { class: "grid min-h-0 flex-1 grid-cols-[repeat(auto-fill,minmax(4rem,1fr))] content-start gap-1 overflow-y-auto px-6 pbe-6",
-                                    for (usfm, name) in canonical.into_iter().take(39) {
-                                        button {
-                                            class: format!("{} {}", BOOK_BTN, if picked == usfm { "bg-gray-50 text-inverted dark:bg-white" } else { "bg-transparent text-primary hover:bg-transparent-black-10" }),
-                                            r#type: "button",
-                                            onclick: move |_| picker_book.set(usfm.clone()),
-                                            "{name}"
-                                        }
-                                    }
-                                }
-                                div { class: "flex shrink-0 items-center bg-surface-elevated-secondary py-3 ps-6 pe-4",
-                                    p { class: "text-25 leading-[1.2] font-bold text-primary", "{picked_title}" }
-                                }
-                                div { class: "grid min-h-0 flex-1 grid-cols-[repeat(auto-fill,minmax(4rem,1fr))] content-start gap-1 overflow-y-auto px-6 pbe-6",
-                                    for c in chapter_list {
-                                        button {
-                                            class: format!("{} {}", CHAPTER_LINK, if c.number == current_number && picked == current_book { "bg-gray-50 text-inverted dark:bg-white" } else { "bg-[#edebeb] dark:bg-gray-40" }),
-                                            r#type: "button",
-                                            onclick: move |_| {
-                                                book.set(picker_book.read().clone());
-                                                number.set(c.number);
-                                                picker_open.set(false);
-                                            },
-                                            "{c.number}"
-                                        }
-                                    }
                                 }
                             }
                         }

@@ -7,6 +7,7 @@
 use dioxus::prelude::*;
 
 use crate::icons;
+use crate::search_panel::SearchPanel;
 use crate::Screen;
 
 const NAV_ACTIVE: &str = "flex min-h-10 w-full shrink-0 items-center gap-3 rounded-12 px-3 py-2 text-13 font-medium no-underline bg-utility-active-selected text-primary rail-collapsed:flex-col rail-collapsed:justify-center rail-collapsed:gap-1 rail-collapsed:px-0 rail-collapsed:text-11";
@@ -16,14 +17,19 @@ const NAV_IDLE: &str = "flex min-h-10 w-full shrink-0 items-center gap-3 rounded
 pub fn Shell(
     screen: Signal<Screen>,
     dark: Signal<bool>,
-    jump: Signal<Option<(String, u16)>>,
+    fixture: Signal<bool>,
+    book: Signal<String>,
+    number: Signal<u16>,
+    books_open: Signal<bool>,
+    search: Signal<Option<String>>,
+    results_query: Signal<String>,
     children: Element,
 ) -> Element {
     rsx! {
         div { class: "grid min-h-screen grid-cols-1 motion-reduce:transition-none lg:grid-cols-[var(--rail-w)_minmax(0,1fr)] lg:transition-[grid-template-columns] lg:duration-200 reader-focus-mode:grid-cols-1",
             Rail { screen, dark }
             div { class: "group/shell flex min-w-0 flex-col pbe-[calc(var(--tabbar-h)+var(--audio-bar-h))]",
-                TopBar { screen, dark, jump }
+                TopBar { screen, fixture, book, number, books_open, search, results_query }
                 main { class: "flex-1 outline-hidden", id: "main", tabindex: "-1",
                     {children}
                 }
@@ -42,6 +48,10 @@ fn Rail(screen: Signal<Screen>, dark: Signal<bool>) -> Element {
             div { class: "flex h-topbar shrink-0 items-center ps-[14px] pe-4 rail-collapsed:h-auto rail-collapsed:flex-col rail-collapsed:items-center rail-collapsed:gap-4 rail-collapsed:px-0 rail-collapsed:pbs-[20px] rail-collapsed:pbe-4",
                 div { class: "min-w-0 flex-1 overflow-x-hidden rail-collapsed:contents",
                     a { class: "shrink-0", href: "#",
+                        onclick: move |evt| {
+                            evt.prevent_default();
+                            screen.set(Screen::Home);
+                        },
                         span { dangerous_inner_html: icons::LOGO }
                         img {
                             alt: "Bible App logo",
@@ -72,7 +82,7 @@ fn Rail(screen: Signal<Screen>, dark: Signal<bool>) -> Element {
                     onselect: move |_| screen.set(Screen::Home),
                 }
                 NavItem {
-                    active: current == Screen::Reader,
+                    active: current == Screen::Reader || current == Screen::SearchResults,
                     icon: icons::BIBLE,
                     label: "Bible",
                     onselect: move |_| screen.set(Screen::Reader),
@@ -114,7 +124,10 @@ fn NavItem(
             class,
             href: "#",
             aria_current: if active { "page" } else { "false" },
-            onclick: move |evt| onselect.call(evt),
+            onclick: move |evt| {
+                evt.prevent_default();
+                onselect.call(evt);
+            },
             span { dangerous_inner_html: icon }
             span { class: "min-w-0", "{label}" }
             if let Some(short) = short {
@@ -127,19 +140,14 @@ fn NavItem(
 #[component]
 fn TopBar(
     screen: Signal<Screen>,
-    dark: Signal<bool>,
-    jump: Signal<Option<(String, u16)>>,
+    fixture: Signal<bool>,
+    book: Signal<String>,
+    number: Signal<u16>,
+    books_open: Signal<bool>,
+    search: Signal<Option<String>>,
+    results_query: Signal<String>,
 ) -> Element {
-    let _ = dark;
-    let mut query = use_signal(String::new);
-    let results: Vec<(String, String)> = if query.read().is_empty() {
-        Vec::new()
-    } else {
-        bible_store::search("web", &query.read(), 6)
-            .into_iter()
-            .map(|hit| (hit.usfm, hit.text))
-            .collect()
-    };
+    let _ = (book, number);
     rsx! {
         header { class: "relative z-sticky flex h-topbar w-full items-center gap-4 overflow-visible px-6 md:px-10 lg:sticky lg:top-0 over-dark:text-everwhite over-light:text-everblack",
             div {
@@ -148,47 +156,24 @@ fn TopBar(
             }
             div { class: "relative hidden min-w-0 flex-1 items-center justify-center gap-2 md:flex lg:justify-start",
                 div { class: "relative min-h-10 w-[320px] max-w-[320px] overflow-visible min-w-0 flex-1",
-                    form {
-                        onsubmit: move |evt| evt.prevent_default(),
-                        div {
-                            label { class: "flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[9999px] border-standard border-solid border-transparent ps-3 bg-surface-primary over-dark:bg-transparent-white-10 over-dark:text-everwhite over-dark:placeholder:text-everwhite/60 over-light:bg-transparent-black-05 pe-3",
-                                span { dangerous_inner_html: icons::SEARCH }
-                                input {
-                                    class: "min-w-0 flex-1 bg-transparent text-16 text-primary outline-hidden placeholder:text-14 placeholder:text-tertiary [&::-webkit-search-cancel-button]:hidden",
-                                    r#type: "search",
-                                    aria_label: "Search",
-                                    aria_keyshortcuts: "/",
-                                    maxlength: "100",
-                                    placeholder: "Search verses, topics, and questions...",
-                                    value: query.read().clone(),
-                                    oninput: move |evt| query.set(evt.value()),
-                                }
-                            }
-                        }
-                        if !results.is_empty() {
-                            div { class: "absolute start-[calc(50%-300px)] -top-2 z-popover w-[600px] max-w-[calc(100vw-24px)] overflow-clip rounded-t-[28px] rounded-b-24 bg-surface-elevated-primary p-2 shadow-elevated lg:-start-2",
-                                "data-rail-search-panel": "true",
-                                div { class: "mbs-4 max-h-[60vh] overflow-y-auto",
-                                    section { class: "flex flex-col", aria_label: "Search results",
-                                        for (usfm, text) in results {
-                                            button {
-                                                class: "flex w-full items-center gap-3 rounded-16 border-none bg-transparent py-3 text-start hover:bg-utility-active-selected focus:bg-utility-active-selected md:px-4 outline-hidden",
-                                                "data-rail-search-item": "true",
-                                                r#type: "button",
-                                                onclick: move |_| {
-                                                    let mut parts = usfm.split('.');
-                                                    let book = parts.next().unwrap_or("GEN").to_owned();
-                                                    let chapter = parts.next().and_then(|n| n.parse().ok()).unwrap_or(1);
-                                                    jump.set(Some((book, chapter)));
-                                                    screen.set(Screen::Reader);
-                                                    query.set(String::new());
-                                                },
-                                                span { class: "flex size-8 shrink-0 items-center justify-center rounded-[9999px] bg-surface-elevated-secondary",
-                                                    span { dangerous_inner_html: icons::SEARCH }
-                                                }
-                                                span { class: "truncate text-16 leading-[1.5] text-primary", "{text}" }
-                                            }
-                                        }
+                    if search.read().is_some() {
+                        SearchPanel { search, results_query, screen, book, number, fixture }
+                    } else {
+                        form {
+                            onsubmit: move |evt| evt.prevent_default(),
+                            div {
+                                label { class: "flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[9999px] border-standard border-solid border-transparent ps-3 bg-surface-primary over-dark:bg-transparent-white-10 over-dark:text-everwhite over-dark:placeholder:text-everwhite/60 over-light:bg-transparent-black-05 pe-3",
+                                    span { dangerous_inner_html: icons::SEARCH }
+                                    input {
+                                        class: "min-w-0 flex-1 bg-transparent text-16 text-primary outline-hidden placeholder:text-14 placeholder:text-tertiary [&::-webkit-search-cancel-button]:hidden",
+                                        r#type: "search",
+                                        aria_label: "Search",
+                                        aria_keyshortcuts: "/",
+                                        maxlength: "100",
+                                        placeholder: "Search verses, topics, and questions...",
+                                        value: "",
+                                        onfocus: move |_| search.set(Some(String::new())),
+                                        oninput: move |evt| search.set(Some(evt.value())),
                                     }
                                 }
                             }
@@ -201,9 +186,13 @@ fn TopBar(
                             a {
                                 class: "flex min-w-0 rounded-[16px] no-underline border-small border-solid border-gray-15 bg-transparent text-primary hover:bg-gray-10 dark:border-gray-40 dark:hover:bg-gray-40 size-8 shrink-0 items-center justify-center over-dark:border-grayscale-white/30 over-dark:text-everwhite over-dark:hover:bg-grayscale-white/5",
                                 href: "#",
-                                aria_expanded: "false",
+                                aria_expanded: if *books_open.read() { "true" } else { "false" },
                                 aria_haspopup: "dialog",
                                 aria_label: "Bible Books",
+                                onclick: move |evt| {
+                                    evt.prevent_default();
+                                    books_open.set(true);
+                                },
                                 span { dangerous_inner_html: icons::BOOKS }
                             }
                         }
@@ -214,6 +203,7 @@ fn TopBar(
                 a {
                     class: "relative items-center justify-center text-center font-bold leading-default no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-contrast aria-disabled:cursor-default min-h-8 gap-0.5 px-4 text-primary hover:bg-button-ghost-hovered-fill active:bg-button-ghost-pressed-fill aria-disabled:bg-transparent aria-disabled:text-button-ghost-disabled-text flex w-full rounded-16 text-12 over-dark:text-everwhite over-dark:hover:bg-grayscale-white/5 over-dark:active:bg-grayscale-white/10 reader-focus-mode:hidden",
                     href: "#",
+                    onclick: move |evt| evt.prevent_default(),
                     span { "Get the app" }
                 }
                 div { class: "reader-focus-mode:hidden",

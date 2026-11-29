@@ -1,22 +1,34 @@
+mod book_picker;
 mod icons;
 mod screens;
+mod search_panel;
 mod shell;
 
 use dioxus::prelude::*;
-use screens::{home::Home, reader::Reader};
+use screens::{home::Home, reader::Reader, search::SearchResults};
 
 const HOME_CSS: Asset = asset!("/assets/css/site.css");
 const READER_PAGE_CSS: Asset = asset!("/assets/css/reader-page.css");
 const READER_MODULE_CSS: Asset = asset!("/assets/css/reader-module.css");
 const FONTS_CSS: Asset = asset!("/assets/css/fonts-local.css");
 
-/// Top-level screens. v1 is deliberately small: the shell, the landing home
-/// and the chapter reader.
+/// Top-level screens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     Home,
     Reader,
+    SearchResults,
 }
+
+/// Backstop for every `href="#"` control: a stray navigation must never
+/// replace the desktop webview's document. Individual handlers also call
+/// `prevent_default()`.
+const ANCHOR_GUARD: &str = r##"
+document.addEventListener('click', function (e) {
+  var a = e.target && e.target.closest ? e.target.closest('a[href="#"]') : null;
+  if (a) e.preventDefault();
+}, true);
+"##;
 
 fn main() {
     #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
@@ -47,8 +59,19 @@ fn App() -> Element {
     // The pixel harness compares against the captured NIV chapter; real users
     // always get the bundled WEB text unless this is explicitly requested.
     let mut fixture = use_signal(|| option_env!("BIBLE_FIXTURE").is_some());
-    // A search result asks the reader to open a chapter.
-    let jump = use_signal(|| None::<(String, u16)>);
+
+    // Navigation state lives here so the picker, search suggestions and
+    // results page can all set it without a cross-screen effect hop.
+    let book = use_signal(|| "GEN".to_owned());
+    let number = use_signal(|| 1u16);
+    let mut books_open = use_signal(|| false);
+    let mut search = use_signal(|| None::<String>);
+    let results_query = use_signal(|| String::new());
+
+    // The anchor guard is installed once, for the lifetime of the document.
+    use_hook(|| {
+        let _ = document::eval(ANCHOR_GUARD);
+    });
 
     // Screenshot harness hooks. No query params in normal use, so this is a
     // no-op for shipped builds.
@@ -66,6 +89,12 @@ fn App() -> Element {
             }
             if query.contains("fixture=1") {
                 fixture.set(true);
+            }
+            if query.contains("picker=1") {
+                books_open.set(true);
+            }
+            if let Some(value) = query_param(&query, "search") {
+                search.set(Some(value));
             }
         });
     });
@@ -85,12 +114,12 @@ fn App() -> Element {
         document::Stylesheet { href: FONTS_CSS }
         {
             match *screen.read() {
-                Screen::Home => rsx! {
-                    link { rel: "stylesheet", href: HOME_CSS }
-                },
                 Screen::Reader => rsx! {
                     link { rel: "stylesheet", href: READER_PAGE_CSS }
                     link { rel: "stylesheet", href: READER_MODULE_CSS }
+                },
+                _ => rsx! {
+                    link { rel: "stylesheet", href: HOME_CSS }
                 },
             }
         }
@@ -98,13 +127,37 @@ fn App() -> Element {
             class: if *dark.read() { "dark" } else { "" },
             "data-mode": if *dark.read() { "dark" } else { "light" },
             div { class: "bg-canvas text-primary min-h-screen",
-                shell::Shell { screen, dark, jump,
+                shell::Shell {
+                    screen,
+                    dark,
+                    fixture,
+                    book,
+                    number,
+                    books_open,
+                    search,
+                    results_query,
                     match *screen.read() {
                         Screen::Home => rsx! { Home { screen } },
-                        Screen::Reader => rsx! { Reader { screen, fixture, jump } },
+                        Screen::Reader => rsx! { Reader { screen, fixture, book, number, books_open } },
+                        Screen::SearchResults => rsx! {
+                            SearchResults { results_query, screen, book, number, fixture }
+                        },
                     }
                 }
             }
+            book_picker::BookPicker { open: books_open, book, number, screen }
         }
     }
+}
+
+/// Tiny query-string reader for the harness hook (no external dependency).
+fn query_param(query: &str, key: &str) -> Option<String> {
+    let query = query.trim_start_matches('?');
+    for pair in query.split('&') {
+        let mut it = pair.splitn(2, '=');
+        if it.next() == Some(key) {
+            return it.next().map(|v| v.replace('+', " ").to_owned());
+        }
+    }
+    None
 }
