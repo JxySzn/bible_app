@@ -38,6 +38,14 @@ pub fn SearchPanel(
             .collect()
     };
 
+    // A pure reference query renders the chapter chip grid seen on the live
+    // site, while free-text queries keep the verse-result rows.
+    let reference = bible_store::parse_reference(&query).map(|(b, n, _)| (b, n));
+    let reference_title = reference
+        .as_ref()
+        .and_then(|(b, _)| bible_store::book_title(b))
+        .unwrap_or("Bible")
+        .to_owned();
     let close = move |_| search.set(None);
     let submit_query = query.clone();
     let show_results = {
@@ -94,38 +102,73 @@ pub fn SearchPanel(
                     }
                 }
                 div { class: "mbs-4 max-h-[60vh] overflow-y-auto",
-                    section { class: "flex flex-col", aria_label: "Search results",
-                        for (usfm, text) in results {
-                            button {
-                                class: ROW,
-                                "data-rail-search-item": "true",
-                                r#type: "button",
-                                onclick: {
-                                    let usfm = usfm.clone();
-                                    move |_| {
-                                        let mut parts = usfm.split('.');
-                                        let b = parts.next().unwrap_or("GEN").to_owned();
-                                        let n = parts.next().and_then(|v| v.parse().ok()).unwrap_or(1);
-                                        book.set(b);
-                                        number.set(n);
-                                        search.set(None);
-                                        screen.set(Screen::Reader);
+                    if let Some((ref_book, ref_chapter)) = reference.clone() {
+                        section { class: "flex flex-col px-2", aria_label: "Search results",
+                            h2 { class: "pbs-1 text-20 font-bold text-primary", "{reference_title}" }
+                            div { class: "flex flex-wrap gap-2 pbs-4",
+                                for n in 1..=bible_store::chapter_count(&ref_book).unwrap_or(50) {
+                                    button {
+                                        class: "flex size-10 items-center justify-center rounded-8 text-16 font-bold hover:bg-utility-active-selected",
+                                        class: if n == ref_chapter { "size-10 rounded-8 bg-surface-elevated-primary text-primary" } else { "size-10 rounded-8 bg-surface-elevated-secondary text-primary" },
+                                        r#type: "button",
+                                        onclick: {
+                                            let b = ref_book.clone();
+                                            move |_| {
+                                                book.set(b.clone());
+                                                number.set(n);
+                                                search.set(None);
+                                                screen.set(Screen::Reader);
+                                            }
+                                        },
+                                        "{n}"
                                     }
-                                },
-                                span { class: "flex size-8 shrink-0 items-center justify-center rounded-[9999px] bg-surface-elevated-secondary",
-                                    span { dangerous_inner_html: icons::SEARCH_CHIP }
                                 }
-                                span { class: "truncate text-16 leading-[1.5] text-primary", "{text}" }
+                            }
+                            div { class: "pbs-4 pbe-10 md:px-2",
+                                button {
+                                    class: PILL,
+                                    "data-rail-search-item": "true",
+                                    r#type: "button",
+                                    onclick: show_results,
+                                    span { dangerous_inner_html: icons::SEARCH_FOOTER }
+                                    "View all results for “{query}”"
+                                }
                             }
                         }
-                        div { class: "pbs-4 pbe-10 md:px-4",
-                            button {
-                                class: PILL,
-                                "data-rail-search-item": "true",
-                                r#type: "button",
-                                onclick: show_results,
-                                span { dangerous_inner_html: icons::SEARCH_FOOTER }
-                                "View all results for “{query}”"
+                    } else {
+                        section { class: "flex flex-col", aria_label: "Search results",
+                            for (usfm, text) in results {
+                                button {
+                                    class: ROW,
+                                    "data-rail-search-item": "true",
+                                    r#type: "button",
+                                    onclick: {
+                                        let usfm = usfm.clone();
+                                        move |_| {
+                                            let mut parts = usfm.split('.');
+                                            let b = parts.next().unwrap_or("GEN").to_owned();
+                                            let n = parts.next().and_then(|v| v.parse().ok()).unwrap_or(1);
+                                            book.set(b);
+                                            number.set(n);
+                                            search.set(None);
+                                            screen.set(Screen::Reader);
+                                        }
+                                    },
+                                    span { class: "flex size-8 shrink-0 items-center justify-center rounded-[9999px] bg-surface-elevated-secondary",
+                                        span { dangerous_inner_html: icons::SEARCH_CHIP }
+                                    }
+                                    span { class: "truncate text-16 leading-[1.5] text-primary", "{text}" }
+                                }
+                            }
+                            div { class: "pbs-4 pbe-10 md:px-4",
+                                button {
+                                    class: PILL,
+                                    "data-rail-search-item": "true",
+                                    r#type: "button",
+                                    onclick: show_results,
+                                    span { dangerous_inner_html: icons::SEARCH_FOOTER }
+                                    "View all results for “{query}”"
+                                }
                             }
                         }
                     }

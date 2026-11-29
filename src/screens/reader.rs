@@ -69,9 +69,10 @@ pub fn Reader(
     book: Signal<String>,
     number: Signal<u16>,
     books_open: Signal<bool>,
+    reader_settings_open: Signal<bool>,
 ) -> Element {
     let _ = screen;
-    let mut settings_open = use_signal(|| false);
+    let mut settings_open = reader_settings_open;
     let mut selected = use_signal(|| None::<(String, String)>);
     let mut highlight = use_signal(|| None::<&'static str>);
     let mut font_size = use_signal(|| 18u16);

@@ -13,6 +13,12 @@ use crate::Screen;
 const NAV_ACTIVE: &str = "flex min-h-10 w-full shrink-0 items-center gap-3 rounded-12 px-3 py-2 text-13 font-medium no-underline bg-utility-active-selected text-primary rail-collapsed:flex-col rail-collapsed:justify-center rail-collapsed:gap-1 rail-collapsed:px-0 rail-collapsed:text-11";
 const NAV_IDLE: &str = "flex min-h-10 w-full shrink-0 items-center gap-3 rounded-12 px-3 py-2 text-13 font-medium no-underline text-secondary hover:bg-utility-active-selected hover:text-primary rail-collapsed:flex-col rail-collapsed:justify-center rail-collapsed:gap-1 rail-collapsed:px-0 rail-collapsed:text-11";
 
+// Reader top-bar controls, copied verbatim from the live reader header.
+const VERSION_BTN: &str = "flex h-8 items-center justify-center whitespace-nowrap rounded-[9999px] border-small border-solid border-gray-15 px-4 text-12 font-bold text-primary hover:bg-gray-10 dark:border-gray-40 dark:hover:bg-gray-40";
+const TOP_ICON_BTN: &str = "flex size-8 shrink-0 items-center justify-center rounded-[9999px] no-underline border-small border-solid border-gray-15 text-primary hover:bg-gray-10 dark:border-gray-40 dark:hover:bg-gray-40";
+const POPOVER: &str = "z-popover flex flex-col overflow-hidden rounded-8 bg-surface-elevated-primary shadow-light-4 transition duration-100 ease-out data-[closed]:scale-95 data-[closed]:opacity-0 motion-reduce:transition-none dark:shadow-dark-4";
+const MENU_LINK: &str = "flex w-full items-center gap-4 rounded-16 px-4 py-3 text-start text-16 text-primary no-underline hover:bg-surface-elevated-secondary focus-visible:bg-surface-elevated-secondary";
+
 /// App icon used by the account menu's "get the app" card (live site: en.png).
 const APP_ICON: Asset = asset!("/assets/img/en.62403716.png");
 
@@ -29,15 +35,50 @@ pub fn Shell(
     rail_collapsed: Signal<bool>,
     account_open: Signal<bool>,
     account_closing: Signal<bool>,
+    version_open: Signal<bool>,
+    version_closing: Signal<bool>,
+    version_query: Signal<String>,
+    more_open: Signal<bool>,
+    more_closing: Signal<bool>,
+    audio_open: Signal<bool>,
+    companion_open: Signal<bool>,
+    focus_mode: Signal<bool>,
+    shortcuts_open: Signal<bool>,
+    reader_settings_open: Signal<bool>,
     children: Element,
 ) -> Element {
     rsx! {
         div { class: "grid min-h-screen grid-cols-1 motion-reduce:transition-none lg:grid-cols-[var(--rail-w)_minmax(0,1fr)] lg:transition-[grid-template-columns] lg:duration-200 reader-focus-mode:grid-cols-1",
             Rail { screen, rail_collapsed }
             div { class: "group/shell flex min-w-0 flex-col pbe-[calc(var(--tabbar-h)+var(--audio-bar-h))]",
-                TopBar { screen, fixture, book, number, books_open, search, results_query, dark, account_open, account_closing }
+                TopBar {
+                    screen, fixture, book, number, books_open, search, results_query, dark,
+                    account_open, account_closing, version_open, version_closing, version_query,
+                    more_open, more_closing, audio_open, companion_open, focus_mode,
+                    reader_settings_open, shortcuts_open,
+                }
                 main { class: "flex-1 outline-hidden", id: "main", tabindex: "-1",
                     {children}
+                }
+                if *screen.read() == Screen::Reader {
+                    if *version_open.read() || *version_closing.read() {
+                        VersionPanel { version_open, version_closing, version_query }
+                    }
+                    if *more_open.read() || *more_closing.read() {
+                        MoreMenu {
+                            more_open, more_closing, focus_mode, reader_settings_open,
+                            shortcuts_open,
+                        }
+                    }
+                    if *companion_open.read() {
+                        CompanionPanel { companion_open }
+                    }
+                    if *audio_open.read() {
+                        AudioBar { audio_open }
+                    }
+                }
+                if *shortcuts_open.read() {
+                    ShortcutsDialog { shortcuts_open }
                 }
             }
         }
@@ -151,6 +192,14 @@ fn NavItem(
     }
 }
 
+/// Start the exit animation, then unmount on `animationend` in the panel.
+fn close_panel(mut open: Signal<bool>, mut closing: Signal<bool>) {
+    if *open.read() {
+        closing.set(true);
+        open.set(false);
+    }
+}
+
 #[component]
 fn TopBar(
     screen: Signal<Screen>,
@@ -163,8 +212,17 @@ fn TopBar(
     dark: Signal<bool>,
     account_open: Signal<bool>,
     account_closing: Signal<bool>,
+    version_open: Signal<bool>,
+    version_closing: Signal<bool>,
+    version_query: Signal<String>,
+    more_open: Signal<bool>,
+    more_closing: Signal<bool>,
+    audio_open: Signal<bool>,
+    companion_open: Signal<bool>,
+    focus_mode: Signal<bool>,
+    reader_settings_open: Signal<bool>,
+    shortcuts_open: Signal<bool>,
 ) -> Element {
-    let _ = (book, number);
 
     // `account_closing` is set by whichever handler closes the menu (avatar,
     // click-outside or Escape) *before* `account_open` flips, so the panel is
@@ -192,6 +250,15 @@ fn TopBar(
     };
     let account_expanded = if *account_open.read() { "true" } else { "false" };
 
+    // Live reader: the idle search field holds the current reference. Fixture
+    // shots must stay byte-identical to the captured (empty) field.
+    let reference = if *fixture.read() || *screen.read() != Screen::Reader {
+        String::new()
+    } else {
+        let title = bible_store::book_title(&book.read()).unwrap_or("Bible");
+        format!("{title} {}", number.read())
+    };
+
     rsx! {
         header { class: "relative z-sticky flex h-topbar w-full items-center gap-4 overflow-visible px-6 md:px-10 lg:sticky lg:top-0 over-dark:text-everwhite over-light:text-everblack",
             div {
@@ -215,7 +282,7 @@ fn TopBar(
                                         aria_keyshortcuts: "/",
                                         maxlength: "100",
                                         placeholder: "Search verses, topics, and questions...",
-                                        value: "",
+                                        value: reference,
                                         onfocus: move |_| search.set(Some(String::new())),
                                         oninput: move |evt| search.set(Some(evt.value())),
                                     }
@@ -244,6 +311,78 @@ fn TopBar(
                 }
             }
             div { class: "relative hidden shrink-0 items-center gap-2 lg:flex",
+                if *screen.read() == Screen::Reader {
+                    // Version, audio and the focus-mode exit button survive focus mode;
+                    // companion and More are hidden by the `reader-focus-mode:hidden` rule.
+                    div { class: "flex items-center gap-2 empty:hidden",
+                        div { class: "relative",
+                            button {
+                                class: VERSION_BTN,
+                                r#type: "button",
+                                "aria-description": "Bible Versions",
+                                aria_expanded: if *version_open.read() { "true" } else { "false" },
+                                onclick: move |_| {
+                                    if *version_open.read() { close_panel(version_open, version_closing); }
+                                    else { version_closing.set(false); version_open.set(true); }
+                                },
+                                div { "NIV" }
+                            }
+                        }
+                        button {
+                            class: if *audio_open.read() {
+                                format!("{TOP_ICON_BTN} bg-button-filled-on-canvas-fill")
+                            } else { TOP_ICON_BTN.to_owned() },
+                            r#type: "button",
+                            aria_label: "Audio player",
+                            aria_pressed: if *audio_open.read() { "true" } else { "false" },
+                            onclick: move |_| {
+                                let next = !*audio_open.read();
+                                audio_open.set(next);
+                            },
+                            span { class: "flex shrink-0 *:size-full size-[18px]", dangerous_inner_html: icons::AUDIO }
+                        }
+                        div { class: "reader-focus-mode:hidden",
+                            button {
+                                class: if *companion_open.read() {
+                                    format!("{TOP_ICON_BTN} bg-button-filled-on-canvas-fill")
+                                } else { TOP_ICON_BTN.to_owned() },
+                                r#type: "button",
+                                aria_label: "Companion",
+                                aria_controls: "reader-companion-panel",
+                                aria_expanded: if *companion_open.read() { "true" } else { "false" },
+                                aria_keyshortcuts: "C",
+                                onclick: move |_| {
+                                    let next = !*companion_open.read();
+                                    companion_open.set(next);
+                                },
+                                span { class: "flex shrink-0 *:size-full size-[18px]", dangerous_inner_html: icons::COMPANION }
+                            }
+                        }
+                        div { class: "reader-focus-mode:hidden",
+                            button {
+                                class: TOP_ICON_BTN,
+                                r#type: "button",
+                                aria_label: "More",
+                                aria_expanded: if *more_open.read() { "true" } else { "false" },
+                                onclick: move |_| {
+                                    if *more_open.read() { close_panel(more_open, more_closing); }
+                                    else { more_closing.set(false); more_open.set(true); }
+                                },
+                                span { class: "flex shrink-0 *:size-full size-[18px]", dangerous_inner_html: icons::MORE }
+                            }
+                        }
+                        if *focus_mode.read() {
+                            button {
+                                class: TOP_ICON_BTN,
+                                r#type: "button",
+                                aria_label: "Exit full screen",
+                                aria_keyshortcuts: "f",
+                                onclick: move |_| focus_mode.set(false),
+                                span { class: "flex shrink-0 *:size-full size-[18px]", dangerous_inner_html: icons::FULLSCREEN }
+                            }
+                        }
+                    }
+                }
                 a {
                     class: "relative items-center justify-center text-center font-bold leading-default no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-contrast aria-disabled:cursor-default min-h-8 gap-0.5 px-4 text-primary hover:bg-button-ghost-hovered-fill active:bg-button-ghost-pressed-fill aria-disabled:bg-transparent aria-disabled:text-button-ghost-disabled-text flex w-full rounded-16 text-12 over-dark:text-everwhite over-dark:hover:bg-grayscale-white/5 over-dark:active:bg-grayscale-white/10 reader-focus-mode:hidden",
                     href: "#",
@@ -329,6 +468,309 @@ fn TopBar(
                                             "Dark"
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reader top-bar panels. Class strings and copy follow the live DOM captured
+// on 2026-11-29; only the offline translation list is shortened.
+// ---------------------------------------------------------------------------
+
+#[component]
+fn VersionPanel(
+    version_open: Signal<bool>,
+    version_closing: Signal<bool>,
+    version_query: Signal<String>,
+) -> Element {
+    let closing = *version_closing.read();
+    let class = if closing {
+        format!("{POPOVER} yv-panel-closing fixed end-6 top-[60px] w-[90vw] max-h-[70vh] md:w-container-sm")
+    } else {
+        format!("{POPOVER} yv-panel-in fixed end-6 top-[60px] w-[90vw] max-h-[70vh] md:w-container-sm")
+    };
+    let query = version_query.read().clone();
+    let versions = [
+        ("NIV", "New International Version"),
+        ("WEB", "World English Bible"),
+        ("ESV", "English Standard Version"),
+        ("KJV", "King James Version"),
+    ];
+    let filtered: Vec<_> = versions
+        .iter()
+        .filter(|(abbr, name)| {
+            query.is_empty()
+                || abbr.to_lowercase().contains(&query.to_lowercase())
+                || name.to_lowercase().contains(&query.to_lowercase())
+        })
+        .copied()
+        .collect();
+
+    rsx! {
+        div { class: "fixed inset-0 z-overlay", aria_hidden: "true",
+            onclick: move |_| close_panel(version_open, version_closing),
+        }
+        div {
+            class,
+            tabindex: "-1",
+            "data-anchor": "bottom start",
+            onanimationend: move |_| {
+                if *version_closing.read() { version_closing.set(false); }
+            },
+            div { class: "bg-surface-elevated-primary px-2 py-2",
+                div { class: "grid grid-cols-[1fr_auto_1fr] justify-center",
+                    p { class: "col-start-2 text-tertiary dark:text-secondary", "Version" }
+                    div { class: "ms-auto cursor-pointer text-13 text-tertiary uppercase dark:text-secondary",
+                        onclick: move |_| close_panel(version_open, version_closing),
+                        "Cancel"
+                    }
+                }
+                input {
+                    class: "mbs-2 w-full px-1 dark:bg-canvas-dark dark:text-primary dark:placeholder:text-secondary",
+                    r#type: "text",
+                    autofocus: true,
+                    placeholder: "Filter Versions...",
+                    value: query,
+                    oninput: move |e| version_query.set(e.value()),
+                }
+            }
+            div { class: "overflow-y-auto",
+                div { class: "flex items-center justify-between px-4 py-2",
+                    div {
+                        p { class: "mbe-0 text-13 text-tertiary dark:text-secondary", "Bible Language" }
+                        p { class: "text-13 text-primary", "English" }
+                    }
+                    button { class: "text-13 text-expressive-blue-30", r#type: "button", "Change Language" }
+                }
+                hr { class: "text-grayscale-gray-10 dark:text-grayscale-gray-40" }
+                ul {
+                    for (abbr, name) in filtered {
+                        li {
+                            button {
+                                class: "flex w-full hover:bg-blue-10 dark:hover:bg-gray-40 hover:text-expressive-blue-30 dark:hover:text-primary text-primary items-center justify-between mx-0.5 p-4 text-start",
+                                r#type: "button",
+                                onclick: move |_| close_panel(version_open, version_closing),
+                                span { "{name}" }
+                                span { class: "text-12 font-bold text-tertiary", "{abbr}" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn MoreMenu(
+    more_open: Signal<bool>,
+    more_closing: Signal<bool>,
+    focus_mode: Signal<bool>,
+    reader_settings_open: Signal<bool>,
+    shortcuts_open: Signal<bool>,
+) -> Element {
+    let closing = *more_closing.read();
+    let class = format!(
+        "z-popover fixed end-48 top-[60px] w-72 overflow-hidden rounded-24 bg-surface-elevated-primary p-2 shadow-light-4 transition duration-100 ease-out data-[closed]:scale-95 data-[closed]:opacity-0 motion-reduce:transition-none dark:shadow-dark-4{}",
+        if closing { " yv-panel-closing" } else { " yv-panel-in" }
+    );
+    rsx! {
+        div { class: "fixed inset-0 z-overlay", aria_hidden: "true",
+            onclick: move |_| close_panel(more_open, more_closing),
+        }
+        div {
+            class,
+            tabindex: "-1",
+            "data-anchor": "bottom end",
+            onanimationend: move |_| {
+                if *more_closing.read() { more_closing.set(false); }
+            },
+            ul { class: "flex flex-col",
+                li {
+                    a { class: MENU_LINK, href: "#",
+                        onclick: move |e| {
+                            e.prevent_default();
+                            close_panel(more_open, more_closing);
+                        },
+                        span { dangerous_inner_html: icons::PARALLEL }
+                        "Parallel"
+                    }
+                }
+                li {
+                    button { class: MENU_LINK, r#type: "button", aria_keyshortcuts: "F",
+                        onclick: move |_| {
+                            close_panel(more_open, more_closing);
+                            focus_mode.set(true);
+                        },
+                        span { dangerous_inner_html: icons::FULLSCREEN }
+                        "Full screen"
+                    }
+                }
+                li {
+                    button { class: MENU_LINK, r#type: "button",
+                        onclick: move |_| {
+                            close_panel(more_open, more_closing);
+                            reader_settings_open.set(true);
+                        },
+                        span { class: "flex shrink-0 items-center justify-center size-6 text-16 font-bold", "A" }
+                        "Settings"
+                    }
+                }
+                li {
+                    button { class: MENU_LINK, r#type: "button", aria_keyshortcuts: "?",
+                        onclick: move |_| {
+                            close_panel(more_open, more_closing);
+                            shortcuts_open.set(true);
+                        },
+                        span { dangerous_inner_html: icons::KEYBOARD }
+                        "Keyboard shortcuts"
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn CompanionPanel(companion_open: Signal<bool>) -> Element {
+    rsx! {
+        aside {
+            class: "yv-companion-panel fixed end-10 top-[76px] bottom-[var(--audio-bar-h)] z-sticky flex w-[286px] flex-col rounded-16 bg-surface-elevated-primary p-4 shadow-light-2 dark:shadow-dark-4",
+            id: "reader-companion-panel",
+            tabindex: "-1",
+            div { class: "flex h-10 shrink-0 items-center border-b-small border-solid border-subtle",
+                button { class: "font-bold text-16 text-primary", r#type: "button", "Explore" }
+                button { class: "ms-5 text-16 text-secondary", r#type: "button", "Notes" }
+                button {
+                    class: "ms-auto flex size-8 items-center justify-center rounded-full text-primary hover:bg-utility-active-selected",
+                    r#type: "button", aria_label: "Close companion panel",
+                    onclick: move |_| companion_open.set(false),
+                    span { class: "flex shrink-0 *:size-full size-5", dangerous_inner_html: icons::CLOSE }
+                }
+            }
+            div { class: "pbs-4",
+                label { class: "flex h-10 items-center gap-2 rounded-[9999px] bg-surface-elevated-secondary px-4",
+                    span { class: "flex shrink-0 *:size-full size-5 text-secondary", dangerous_inner_html: icons::SEARCH }
+                    input { class: "min-w-0 flex-1 bg-transparent text-14 text-primary outline-hidden",
+                        r#type: "search", placeholder: "Find verses containing..." }
+                }
+            }
+            p { class: "pbs-2 text-11 font-medium uppercase text-tertiary", "Explanations, videos and more" }
+            for label in ["About this Book", "About this Chapter", "Keep Exploring"] {
+                button { class: "flex w-full items-center justify-between rounded-8 px-1 py-3 text-start text-14 text-primary hover:bg-utility-active-selected",
+                    r#type: "button", "{label}" }
+            }
+            p { class: "pbs-2 pt-4 text-11 font-medium uppercase text-tertiary", "Related passages" }
+        }
+    }
+}
+
+#[component]
+fn AudioBar(audio_open: Signal<bool>) -> Element {
+    rsx! {
+        section {
+            class: "yv-audio-bar fixed inset-x-0 bottom-0 z-sticky hidden border-t-small border-solid border-subtle bg-canvas md:block lg:ms-[var(--rail-w)]",
+            aria_label: "Audio player",
+            id: "reader-audio-bar",
+            div { class: "mx-auto flex h-20 max-w-container-xl items-center justify-between gap-4 px-10 py-3",
+                div { class: "flex w-46 shrink-0 items-center gap-2", dir: "ltr",
+                    button { class: "relative inline-flex size-12 items-center justify-center rounded-full text-primary hover:bg-button-ghost-hovered-fill",
+                        r#type: "button", aria_label: "Back 10 seconds",
+                        span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::BACK_10 }
+                    }
+                    button { class: "relative inline-flex size-12 items-center justify-center rounded-full text-primary hover:bg-button-ghost-hovered-fill",
+                        r#type: "button", aria_label: "Pause",
+                        span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::PAUSE }
+                    }
+                    button { class: "relative inline-flex size-12 items-center justify-center rounded-full text-primary hover:bg-button-ghost-hovered-fill",
+                        r#type: "button", aria_label: "Forward 10 seconds",
+                        span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::FORWARD_10 }
+                    }
+                }
+                div { class: "flex min-w-0 flex-1 flex-col items-center gap-2",
+                    div { class: "text-center text-13 font-bold text-primary", "The Listener's Bible®: NIV Edition" }
+                    div { class: "text-center text-11 text-secondary", "Biblica" }
+                    div { class: "flex w-full max-w-[600px] items-center gap-3",
+                        span { class: "text-11 text-tertiary", "0:00" }
+                        div { class: "h-1 min-w-0 flex-1 rounded-full bg-surface-elevated-secondary" }
+                        span { class: "text-11 text-tertiary", "0:00" }
+                    }
+                }
+                div { class: "flex w-46 shrink-0 items-center justify-end gap-2", dir: "ltr",
+                    button { class: "rounded-full px-3 py-2 text-13 font-bold text-primary hover:bg-button-ghost-hovered-fill",
+                        r#type: "button", aria_label: "Playback speed 1x", "1x" }
+                    button { class: "relative inline-flex size-12 items-center justify-center rounded-full text-primary hover:bg-button-ghost-hovered-fill",
+                        r#type: "button", aria_label: "Close audio player",
+                        onclick: move |_| audio_open.set(false),
+                        span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::CLOSE }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ShortcutsDialog(shortcuts_open: Signal<bool>) -> Element {
+    let rows_reader = [
+        ("Next chapter", "→"),
+        ("Previous chapter", "←"),
+        ("Open book list", "b"),
+        ("Enter or exit full screen", "f"),
+        ("Open or close companion panel", "c"),
+        ("Play or pause audio", "Space"),
+    ];
+    let rows_general = [
+        ("Open search", "/"),
+        ("Show keyboard shortcuts", "?"),
+        ("Close search, book list, or full screen", "ESC"),
+    ];
+    rsx! {
+        div { class: "fixed inset-0 z-overlay bg-[#121212bf] dark:bg-[#000000bf]", aria_hidden: "true",
+            onclick: move |_| shortcuts_open.set(false),
+        }
+        dialog {
+            class: "yv-shortcuts-dialog m-auto rounded-16 border-0 bg-surface-elevated-primary p-0 w-[min(800px,calc(100%-32px))] max-w-none",
+            open: true,
+            div { class: "relative p-6",
+                button { class: "absolute end-4 top-4 inline-flex size-12 items-center justify-center rounded-full text-primary hover:bg-button-ghost-hovered-fill",
+                    r#type: "button", aria_label: "Close",
+                    onclick: move |_| shortcuts_open.set(false),
+                    span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::CLOSE }
+                }
+                h2 { class: "font-bold text-20 md:text-25 leading-[1.2] pe-12 pbe-2 text-primary", "Keyboard shortcuts" }
+                div { class: "pbs-4",
+                    label { class: "flex w-full cursor-pointer flex-row items-center gap-4 rounded-16 bg-surface-elevated-secondary py-3 px-4",
+                        span { class: "flex-1 text-13 font-medium text-tertiary", "Use keyboard shortcuts" }
+                        input { class: "peer sr-only", r#type: "checkbox", checked: true }
+                        span { class: "block h-8 w-16 rounded-[9999px] bg-switch-surface-active" }
+                    }
+                }
+                div { class: "grid gap-6 pbs-6 md:grid-cols-2",
+                    section { class: "flex flex-col gap-2",
+                        h3 { class: "font-bold text-13 md:text-16 leading-default text-secondary", "Bible reader" }
+                        dl { class: "flex flex-col",
+                            for (label, key) in rows_reader {
+                                div { class: "grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-4 border-t-small border-solid border-subtle py-2",
+                                    dt { class: "text-14 text-primary", "{label}" }
+                                    dd { class: "font-mono text-14 whitespace-nowrap text-primary", "{key}" }
+                                }
+                            }
+                        }
+                    }
+                    section { class: "flex flex-col gap-2",
+                        h3 { class: "font-bold text-13 md:text-16 leading-default text-secondary", "General" }
+                        dl { class: "flex flex-col",
+                            for (label, key) in rows_general {
+                                div { class: "grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-4 border-t-small border-solid border-subtle py-2",
+                                    dt { class: "text-14 text-primary", "{label}" }
+                                    dd { class: "font-mono text-14 whitespace-nowrap text-primary", "{key}" }
                                 }
                             }
                         }

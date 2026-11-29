@@ -38,6 +38,21 @@ document.addEventListener('keydown', function (e) {
 });
 "##;
 
+/// Reader shortcuts observed in the live site's Keyboard shortcuts dialog.
+/// Keys typed into inputs are left alone so search keeps working normally.
+const SHORTCUT_LISTENER: &str = r##"
+document.addEventListener('keydown', function (e) {
+  var t = e.target && e.target.tagName;
+  if (t === 'INPUT' || t === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
+  var k = e.key;
+  var known = k === '/' || k === '?' || k === 'b' || k === 'c' || k === 'f' ||
+              k === ' ' || k === 'ArrowLeft' || k === 'ArrowRight';
+  if (!known || e.metaKey || e.ctrlKey || e.altKey) return;
+  e.preventDefault();
+  dioxus.send(['key', k]);
+});
+"##;
+
 fn main() {
     #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
     {
@@ -70,8 +85,8 @@ fn App() -> Element {
 
     // Navigation state lives here so the picker, search suggestions and
     // results page can all set it without a cross-screen effect hop.
-    let book = use_signal(|| "GEN".to_owned());
-    let number = use_signal(|| 1u16);
+    let mut book = use_signal(|| "GEN".to_owned());
+    let mut number = use_signal(|| 1u16);
     let mut books_open = use_signal(|| false);
     let mut search = use_signal(|| None::<String>);
     let mut results_query = use_signal(|| String::new());
@@ -81,21 +96,92 @@ fn App() -> Element {
     // animation in the same update that closes the menu.
     let mut account_closing = use_signal(|| false);
 
+    // Reader top-bar state. `*_closing` mirrors `account_closing`: it keeps the
+    // panel mounted for one exit animation before the signal unmounts it.
+    let mut version_open = use_signal(|| false);
+    let mut version_closing = use_signal(|| false);
+    let mut more_open = use_signal(|| false);
+    let mut more_closing = use_signal(|| false);
+    let mut audio_open = use_signal(|| false);
+    let mut companion_open = use_signal(|| false);
+    let mut focus_mode = use_signal(|| false);
+    let mut shortcuts_open = use_signal(|| false);
+    let mut reader_settings_open = use_signal(|| false);
+    let mut version_query = use_signal(|| String::new());
+
     // Global listeners are installed once, for the lifetime of the document.
     let escape_eval = use_hook(|| {
         let _ = document::eval(ANCHOR_GUARD);
         document::eval(ESCAPE_LISTENER)
     });
+    let key_eval = use_hook(|| document::eval(SHORTCUT_LISTENER));
     use_future(move || async move {
         let mut receiver = escape_eval;
         while let Ok(parts) = receiver.recv::<Vec<String>>().await {
             if parts.first().map(String::as_str) == Some("escape") {
                 search.set(None);
                 books_open.set(false);
-                if *account_open.read() {
-                    account_closing.set(true);
-                    account_open.set(false);
+                shortcuts_open.set(false);
+                if *focus_mode.read() {
+                    focus_mode.set(false);
+                } else {
+                    if *version_open.read() {
+                        version_closing.set(true);
+                        version_open.set(false);
+                    }
+                    if *more_open.read() {
+                        more_closing.set(true);
+                        more_open.set(false);
+                    }
+                    if *account_open.read() {
+                        account_closing.set(true);
+                        account_open.set(false);
+                    }
                 }
+            }
+        }
+    });
+    use_future(move || async move {
+        let mut receiver = key_eval;
+        while let Ok(parts) = receiver.recv::<Vec<String>>().await {
+            let key = match parts.get(1).map(String::as_str) {
+                Some(k) => k.to_owned(),
+                None => continue,
+            };
+            if *screen.read() != Screen::Reader {
+                if key == "/" {
+                    search.set(Some(String::new()));
+                } else if key == "?" {
+                    shortcuts_open.set(true);
+                }
+                continue;
+            }
+            match key.as_str() {
+                "/" => search.set(Some(String::new())),
+                "?" => shortcuts_open.set(true),
+                "b" => books_open.set(true),
+                "c" => {
+                    let next = !*companion_open.read();
+                    companion_open.set(next);
+                }
+                "f" => {
+                    let next = !*focus_mode.read();
+                    focus_mode.set(next);
+                }
+                " " => {
+                    let next = !*audio_open.read();
+                    audio_open.set(next);
+                }
+                "ArrowLeft" | "ArrowRight" => {
+                    let b = book.read().clone();
+                    let n = *number.read();
+                    let (prev, next) = bible_store::adjacent(&b, n);
+                    if let Some((nb, nn)) = if key == "ArrowLeft" { prev } else { next } {
+                        book.set(nb);
+                        number.set(nn);
+                    }
+                }
+                _ => {}
             }
         }
     });
@@ -127,6 +213,12 @@ fn App() -> Element {
                 results_query.set(value);
                 screen.set(Screen::SearchResults);
             }
+            if query.contains("version=1") { version_open.set(true); }
+            if query.contains("more=1") { more_open.set(true); }
+            if query.contains("audio=1") { audio_open.set(true); }
+            if query.contains("companion=1") { companion_open.set(true); }
+            if query.contains("focus=1") { focus_mode.set(true); }
+            if query.contains("shortcuts=1") { shortcuts_open.set(true); }
         });
     });
 
@@ -151,6 +243,20 @@ fn App() -> Element {
         ));
     });
 
+    // The vendored stylesheet activates `reader-focus-mode:*` and the
+    // companion-width variables through `:root:has([data-…])`, so the flags go
+    // on a descendant of <html> rather than on <html> itself.
+    use_effect(move || {
+        let focus = *focus_mode.read();
+        let companion = *companion_open.read();
+        document::eval(&format!(
+            "var r=document.querySelector('.yv-root'); if(r){{ \
+             r.toggleAttribute('data-reader-focus-mode', {focus}); \
+             r.toggleAttribute('data-companion-panel', {companion}); \
+             }}"
+        ));
+    });
+
     // Every stylesheet is linked once, up front. Switching screens must never
     // add/remove a <link> or the webview renders the new screen unstyled while
     // it fetches and parses the replacement sheet.
@@ -163,7 +269,7 @@ fn App() -> Element {
         div {
             class: if *dark.read() { "dark" } else { "" },
             "data-mode": if *dark.read() { "dark" } else { "light" },
-            div { class: "bg-canvas text-primary min-h-screen",
+            div { class: "yv-root bg-canvas text-primary min-h-screen",
                 shell::Shell {
                     screen,
                     dark,
@@ -176,9 +282,21 @@ fn App() -> Element {
                     rail_collapsed,
                     account_open,
                     account_closing,
+                    version_open,
+                    version_closing,
+                    version_query,
+                    more_open,
+                    more_closing,
+                    audio_open,
+                    companion_open,
+                    focus_mode,
+                    shortcuts_open,
+                    reader_settings_open,
                     match *screen.read() {
                         Screen::Home => rsx! { Home { screen } },
-                        Screen::Reader => rsx! { Reader { screen, fixture, book, number, books_open } },
+                        Screen::Reader => rsx! {
+                            Reader { screen, fixture, book, number, books_open, reader_settings_open }
+                        },
                         Screen::SearchResults => rsx! {
                             SearchResults { results_query, screen, book, number, fixture }
                         },
