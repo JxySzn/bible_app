@@ -518,6 +518,7 @@ fn VersionPanel(
         }
         div {
             class,
+            style: "position:fixed;top:60px;right:24px;width:600px;max-width:calc(100vw - 48px);max-height:70vh;overflow:auto;",
             tabindex: "-1",
             "data-anchor": "bottom start",
             onanimationend: move |_| {
@@ -586,6 +587,7 @@ fn MoreMenu(
         }
         div {
             class,
+            style: "position:fixed;top:60px;right:192px;width:288px;max-width:calc(100vw - 24px);",
             tabindex: "-1",
             "data-anchor": "bottom end",
             onanimationend: move |_| {
@@ -643,6 +645,7 @@ fn CompanionPanel(companion_open: Signal<bool>) -> Element {
         aside {
             class: "yv-companion-panel fixed end-10 top-[76px] bottom-[var(--audio-bar-h)] z-sticky flex w-[286px] flex-col rounded-16 bg-surface-elevated-primary p-4 shadow-light-2 dark:shadow-dark-4",
             id: "reader-companion-panel",
+            style: "position:fixed;top:76px;right:40px;bottom:var(--audio-bar-h);width:286px;",
             tabindex: "-1",
             div { class: "flex h-10 shrink-0 items-center border-b-small border-solid border-subtle",
                 button { class: "font-bold text-16 text-primary", r#type: "button", "Explore" }
@@ -679,6 +682,7 @@ fn AudioBar(audio_open: Signal<bool>) -> Element {
             class: "yv-audio-bar fixed inset-x-0 bottom-0 z-sticky hidden border-t-small border-solid border-subtle bg-canvas md:block lg:ms-[var(--rail-w)]",
             aria_label: "Audio player",
             id: "reader-audio-bar",
+            style: "position:fixed;left:0;right:0;bottom:0;",
             div { class: "mx-auto flex h-20 max-w-container-xl items-center justify-between gap-4 px-10 py-3",
                 div { class: "flex w-46 shrink-0 items-center gap-2", dir: "ltr",
                     button { class: "relative inline-flex size-12 items-center justify-center rounded-full text-primary hover:bg-button-ghost-hovered-fill",
