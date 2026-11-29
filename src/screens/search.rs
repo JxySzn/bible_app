@@ -13,7 +13,9 @@ pub fn SearchResults(
     number: Signal<u16>,
     fixture: Signal<bool>,
 ) -> Element {
-    let translation = if *fixture.read() { "fixture" } else { "web" };
+    let use_fixture = *fixture.read();
+    let translation = if use_fixture { "fixture" } else { "web" };
+    let version = if use_fixture { "WEBUS" } else { "WEB" };
     let q = results_query.read().clone();
     let results = bible_store::all_results(translation, &q);
     let href = format!("#search={}", q);
@@ -68,8 +70,8 @@ pub fn SearchResults(
                                             let ch = parts.next().and_then(|v| v.parse().ok()).unwrap_or(1);
                                             let v = parts.next().and_then(|v| v.parse().ok()).unwrap_or(1);
                                             let label = format!(
-                                                "{} {}:{} (WEB)",
-                                                bible_store::book_title(&usfm).unwrap_or("Bible"), ch, v
+                                                "{} {}:{} ({})",
+                                                bible_store::book_title(&usfm).unwrap_or("Bible"), ch, v, version
                                             );
                                             let target_book = usfm.clone();
                                             rsx! {
@@ -89,6 +91,17 @@ pub fn SearchResults(
                                                         p { class: "[&>.highlighted:font-italic] mbe-2", "{hit.text}" }
                                                     }
                                                 }
+                                            }
+                                        }
+                                    }
+                                    div { class: "flex justify-end gap-2 pbs-4",
+                                        div { class: "w-8 md:w-12 lg:w-16",
+                                            a {
+                                                aria_label: "Next Page",
+                                                class: "bg-button-filled-on-primary-fill text-primary hover:bg-button-filled-on-primary-hovered-fill active:bg-button-filled-on-primary-pressed-fill aria-disabled:bg-button-filled-on-primary-disabled-fill aria-disabled:text-button-filled-on-primary-disabled-text inline-flex w-full items-center justify-center rounded-full p-1 text-16 no-underline md:px-4 md:py-3 md:text-23 h-8 md:h-12 lg:h-16",
+                                                href: "#",
+                                                onclick: move |evt| evt.prevent_default(),
+                                                dangerous_inner_html: crate::icons::CHEVRON_RIGHT,
                                             }
                                         }
                                     }

@@ -66,7 +66,7 @@ fn App() -> Element {
     let number = use_signal(|| 1u16);
     let mut books_open = use_signal(|| false);
     let mut search = use_signal(|| None::<String>);
-    let results_query = use_signal(|| String::new());
+    let mut results_query = use_signal(|| String::new());
 
     // The anchor guard is installed once, for the lifetime of the document.
     use_hook(|| {
@@ -95,6 +95,10 @@ fn App() -> Element {
             }
             if let Some(value) = query_param(&query, "search") {
                 search.set(Some(value));
+            }
+            if let Some(value) = query_param(&query, "results") {
+                results_query.set(value);
+                screen.set(Screen::SearchResults);
             }
         });
     });

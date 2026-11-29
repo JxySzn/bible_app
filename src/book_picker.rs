@@ -1,6 +1,8 @@
 //! canonical-order book picker. Class strings are copied verbatim from
 //! `reference/interactions/book-picker.html`.
 
+use std::cell::Cell;
+
 use dioxus::prelude::*;
 
 use crate::icons;
@@ -10,7 +12,8 @@ const DIALOG: &str = "relative z-modal";
 const BACKDROP: &str = "fixed inset-0 bg-overlay-light transition duration-200 ease-out data-[closed]:opacity-0 motion-reduce:transition-none";
 const CENTER: &str = "pointer-events-none fixed inset-0 flex md:items-center md:justify-center md:px-8 md:py-8";
 const PANEL: &str = "flex size-full overflow-hidden bg-surface-elevated-primary transition duration-200 ease-out data-[closed]:opacity-0 motion-reduce:transition-none md:h-[min(672px,calc(100vh-32px))] md:w-[min(800px,calc(100vw-32px))] md:rounded-24 md:shadow-light-8 data-[closed]:md:scale-95 dark:md:shadow-dark-8 pointer-events-auto";
-const PANE: &str = "h-full min-h-0 w-full flex-col overflow-hidden bg-surface-elevated-primary md:flex md:bg-surface-elevated-secondary";
+const PANE_LEFT: &str = "h-full min-h-0 w-full flex-col overflow-hidden bg-surface-elevated-primary md:flex md:bg-surface-elevated-secondary";
+const PANE_RIGHT: &str = "h-full min-h-0 w-full flex-col overflow-hidden bg-surface-elevated-primary md:flex";
 const PANE_HEADER: &str = "flex shrink-0 items-center bg-surface-elevated-primary py-4 ps-6 pe-4";
 const SECTION: &str = "sticky top-0 z-1 bg-surface-elevated-primary/[0.97] text-13 font-medium uppercase leading-default tracking-[0.39px] text-secondary pbe-[14px] pbs-6 px-4 md:bg-surface-elevated-secondary/[0.97]";
 const BOOK_SEL: &str = "flex min-h-12 w-full items-center rounded-12 text-start text-20 font-medium py-2 px-4 md:rounded-8 bg-gray-50 text-inverted hover:bg-gray-50 focus-visible:bg-gray-50 dark:bg-white dark:hover:bg-white dark:focus-visible:bg-white";
@@ -48,17 +51,20 @@ pub fn BookPicker(
     let mut picker_book = use_signal(|| "GEN".to_owned());
     let mut chapters_view = use_signal(|| false);
 
-    // Reset to the current chapter each time the dialog opens.
-    let mut last_open = use_signal(|| false);
+    // Reset to the current chapter each time the dialog opens. A plain Cell
+    // avoids subscribing the effect to its own write (which would loop).
+    let last_open = use_hook(|| Cell::new(false));
     use_effect(move || {
         let is_open = *open.read();
-        if is_open && !*last_open.read() {
-            picker_book.set(book.read().clone());
-            chapters_view.set(false);
-            document::eval(SCROLL_SELECTED);
-            document::eval("document.querySelector('[role=dialog]')?.focus();");
+        if is_open != last_open.get() {
+            last_open.set(is_open);
+            if is_open {
+                picker_book.set(book.read().clone());
+                chapters_view.set(false);
+                document::eval(SCROLL_SELECTED);
+                document::eval("document.querySelector('[role=dialog]')?.focus({preventScroll:true});");
+            }
         }
-        last_open.set(is_open);
     });
 
     if !*open.read() {
@@ -96,7 +102,7 @@ pub fn BookPicker(
                     h2 { class: "sr-only", "Books" }
                     // Left pane: book list.
                     div {
-                        class: format!("{} md:w-[320px] md:shrink-0 {}", PANE,
+                        class: format!("{} md:w-[320px] md:shrink-0 {}", PANE_LEFT,
                             if *chapters_view.read() { "hidden" } else { "flex" }),
                         div { class: "{PANE_HEADER} md:hidden",
                             p { class: "text-25 leading-[1.2] font-bold text-primary", "Books" }
@@ -157,7 +163,7 @@ pub fn BookPicker(
                     }
                     // Right pane: chapters for the picked book.
                     div {
-                        class: format!("{} md:flex-1 {}", PANE,
+                        class: format!("{} md:flex-1 {}", PANE_RIGHT,
                             if *chapters_view.read() { "flex" } else { "hidden" }),
                         div { class: "{PANE_HEADER} md:min-h-[84px] md:p-6",
                             button {

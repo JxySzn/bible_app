@@ -52,9 +52,22 @@ def search() -> str:
     return BASE[:form_start] + "<form>" + inner + "</form>" + BASE[form_end + len("</form>"):]
 
 
+def results() -> str:
+    base = (REF / "fixtures/home.html").read_text(encoding="utf-8")
+    captured = (REF / "interactions/search-results.html").read_text(encoding="utf-8").strip()
+    start = base.find("<main")
+    end = base.find("</main>", start) + len("</main>")
+    assert start >= 0 and end > start, "home main not found"
+    return base[:start] + captured + base[end:]
+
+
 def main() -> None:
     out = REF / "fixtures"
-    for name, build in (("book-picker.html", picker), ("search-suggestions.html", search)):
+    for name, build in (
+        ("book-picker.html", picker),
+        ("search-suggestions.html", search),
+        ("search-results.html", results),
+    ):
         content = build()
         (out / name).write_text(content, encoding="utf-8")
         print(f"  {name}: {len(content):,} bytes")
