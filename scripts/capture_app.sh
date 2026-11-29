@@ -34,5 +34,18 @@ for vp in 1440x900 1280x800; do
       ./tools/pixdiff.sh "$ref" "$out" "reference/diff/${screen}-${vp}-${theme}.png" || fail=1
     done
   done
+  for overlay in "book-picker:picker=1" "search-suggestions:search=love"; do
+    name=${overlay%%:*}
+    hook=${overlay#*:}
+    for theme in light dark; do
+      q="screen=reader&fixture=1&${hook}"
+      [[ "$theme" == dark ]] && q="${q}&dark=1"
+      out="reference/candidate/${name}-${vp}-${theme}.png"
+      python3 tools/refshot.py "http://127.0.0.1:${PORT}/?${q}" "$out" \
+        --width "$w" --height "$h" --theme light >/dev/null
+      ref="reference/shots/${name}-${vp}-${theme}.png"
+      ./tools/pixdiff.sh "$ref" "$out" "reference/diff/${name}-${vp}-${theme}.png" || fail=1
+    done
+  done
 done
 exit "$fail"

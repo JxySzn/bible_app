@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-SCREENS=${SCREENS:-"home reader-gen1"}
+SCREENS=${SCREENS:-"home reader-gen1 book-picker search-suggestions"}
 VIEWPORTS=${VIEWPORTS:-"1440x900 1280x800"}
 THEMES=${THEMES:-"light dark"}
 PORT=${PORT:-8731}

@@ -76,24 +76,6 @@ mod web_db {
         rows.map(|r| r.flatten().collect()).unwrap_or_default()
     }
 
-    pub fn books(translation: &str) -> Vec<BookInfo> {
-        let Some(db) = connection() else { return Vec::new() };
-        let Ok(conn) = db.lock() else { return Vec::new() };
-        let Ok(mut stmt) = conn.prepare(
-            "SELECT usfm, name FROM books WHERE translation = ?1 ORDER BY number, usfm",
-        ) else {
-            return Vec::new();
-        };
-        stmt.query_map(params![translation], |row| {
-            Ok(BookInfo {
-                usfm: row.get(0)?,
-                name: row.get(1)?,
-            })
-        })
-        .map(|r| r.flatten().collect())
-        .unwrap_or_default()
-    }
-
     pub fn chapters(translation: &str, book: &str) -> Vec<ChapterInfo> {
         let Some(db) = connection() else { return Vec::new() };
         let Ok(conn) = db.lock() else { return Vec::new() };

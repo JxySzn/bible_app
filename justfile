@@ -3,6 +3,7 @@
 # Recreate the offline fixtures from the Wayback captures in /tmp/opencode.
 fixtures:
     python3 scripts/localize_fixtures.py
+    python3 scripts/make_interaction_fixtures.py
     python3 scripts/gen_fonts_css.py
     python3 scripts/gen_icons.py
     python3 scripts/build_bible_db.py
