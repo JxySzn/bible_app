@@ -4,8 +4,6 @@
 //! contract with the vendored stylesheet: change them and the pixel diff
 //! will fail, which is exactly what we want.
 
-use std::cell::Cell;
-
 use dioxus::prelude::*;
 
 use crate::icons;
@@ -17,10 +15,6 @@ const NAV_IDLE: &str = "flex min-h-10 w-full shrink-0 items-center gap-3 rounded
 
 /// App icon used by the account menu's "get the app" card (live site: en.png).
 const APP_ICON: Asset = asset!("/assets/img/en.62403716.png");
-
-/// Matches the live Headless UI popover: 150ms ease-out opacity + scale.
-const ACCOUNT_CLOSE_TIMER: &str =
-    "await new Promise(function(resolve){ setTimeout(resolve, 150); }); return true;";
 
 #[component]
 pub fn Shell(
@@ -174,23 +168,7 @@ fn TopBar(
 
     // `account_closing` is set by whichever handler closes the menu (avatar,
     // click-outside or Escape) *before* `account_open` flips, so the panel is
-    // still in the DOM when this effect swaps in the exit animation.
-    let last_open = use_hook(|| Cell::new(false));
-    use_effect(move || {
-        let is_open = *account_open.read();
-        if is_open != last_open.get() {
-            last_open.set(is_open);
-            if is_open {
-                account_closing.set(false);
-            } else if *account_closing.read() {
-                let mut eval = document::eval(ACCOUNT_CLOSE_TIMER);
-                spawn(async move {
-                    let _ = eval.join::<bool>().await;
-                    account_closing.set(false);
-                });
-            }
-        }
-    });
+    // still in the DOM to play the exit animation. `onanimationend` unmounts it.
 
     let toggle_account = move |_| {
         if *account_open.read() {
@@ -296,6 +274,11 @@ fn TopBar(
                                 class: panel_class,
                                 tabindex: "-1",
                                 "data-anchor": "bottom end",
+                                onanimationend: move |_| {
+                                    if *account_closing.read() {
+                                        account_closing.set(false);
+                                    }
+                                },
                                 div { class: "yv-promo",
                                     div { class: "yv-promo-card",
                                         div { class: "yv-promo-row",

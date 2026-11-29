@@ -206,10 +206,12 @@ html[data-rail-collapsed] .rail-item:focus-visible .rail-tooltip {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Keep a 1ms animation rather than `none` so `animationend` still fires and
+   * the popover is unmounted after the (instant) transition. */
   .yv-account-panel,
   .yv-account-panel-closing,
   html[data-rail-collapsed] .rail-item:hover .rail-tooltip,
   html[data-rail-collapsed] .rail-item:focus-visible .rail-tooltip {
-    animation: none;
+    animation-duration: 1ms;
   }
 }
