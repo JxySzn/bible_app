@@ -11,6 +11,7 @@ const HOME_CSS: Asset = asset!("/assets/css/site.css");
 const READER_PAGE_CSS: Asset = asset!("/assets/css/reader-page.css");
 const READER_MODULE_CSS: Asset = asset!("/assets/css/reader-module.css");
 const FONTS_CSS: Asset = asset!("/assets/css/fonts-local.css");
+const APP_UI_CSS: Asset = asset!("/assets/css/app-ui.css");
 
 /// Top-level screens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -74,6 +75,11 @@ fn App() -> Element {
     let mut books_open = use_signal(|| false);
     let mut search = use_signal(|| None::<String>);
     let mut results_query = use_signal(|| String::new());
+    let rail_collapsed = use_signal(|| false);
+    let mut account_open = use_signal(|| false);
+    // Shared with TopBar so Escape and click-outside can start the exit
+    // animation in the same update that closes the menu.
+    let mut account_closing = use_signal(|| false);
 
     // Global listeners are installed once, for the lifetime of the document.
     let escape_eval = use_hook(|| {
@@ -86,6 +92,10 @@ fn App() -> Element {
             if parts.first().map(String::as_str) == Some("escape") {
                 search.set(None);
                 books_open.set(false);
+                if *account_open.read() {
+                    account_closing.set(true);
+                    account_open.set(false);
+                }
             }
         }
     });
@@ -131,19 +141,25 @@ fn App() -> Element {
         ));
     });
 
+    // The rail's collapsed layout is driven by `html[data-rail-collapsed]` in
+    // the vendored stylesheet (it flips --rail-w from 220px to 64px). The shell
+    // grid already transitions grid-template-columns over 200ms.
+    use_effect(move || {
+        let collapsed = *rail_collapsed.read();
+        document::eval(&format!(
+            "document.documentElement.toggleAttribute('data-rail-collapsed', {collapsed});"
+        ));
+    });
+
+    // Every stylesheet is linked once, up front. Switching screens must never
+    // add/remove a <link> or the webview renders the new screen unstyled while
+    // it fetches and parses the replacement sheet.
     rsx! {
         document::Stylesheet { href: FONTS_CSS }
-        {
-            match *screen.read() {
-                Screen::Reader => rsx! {
-                    link { rel: "stylesheet", href: READER_PAGE_CSS }
-                    link { rel: "stylesheet", href: READER_MODULE_CSS }
-                },
-                _ => rsx! {
-                    link { rel: "stylesheet", href: HOME_CSS }
-                },
-            }
-        }
+        document::Stylesheet { href: HOME_CSS }
+        document::Stylesheet { href: READER_PAGE_CSS }
+        document::Stylesheet { href: READER_MODULE_CSS }
+        document::Stylesheet { href: APP_UI_CSS }
         div {
             class: if *dark.read() { "dark" } else { "" },
             "data-mode": if *dark.read() { "dark" } else { "light" },
@@ -157,6 +173,9 @@ fn App() -> Element {
                     books_open,
                     search,
                     results_query,
+                    rail_collapsed,
+                    account_open,
+                    account_closing,
                     match *screen.read() {
                         Screen::Home => rsx! { Home { screen } },
                         Screen::Reader => rsx! { Reader { screen, fixture, book, number, books_open } },
