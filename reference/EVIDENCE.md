@@ -28,6 +28,7 @@ in `reference/interactions/`.
 | `ev_da2b1830961afa4cdd2c1028e4503503747c074337b6deccc612d6409626a24d` | `capture_browser_scenario` | reader fixture, controlled replay at 1440×900 | DOM sha256 `77782197…6116`, 141,340 B — reader markup spec |
 | `ev_be7facafea8f6d5ac760bf9ad99c652404eaa5a3a36415bc6a9a74ba0327e612` | `inspect_web_page` | live `bible.com/bible/111/GEN.1.NIV` | chapter page observed with user-owned Chrome/CDP |
 | `ev_0087fca98dd0c858a79fd632ee319effdf31d4c198b8a91d64c3d3b4c23144f3` | `capture_web_screenshot` | live reader with verse sheet open | visual cross-check for `reference/interactions/verse-sheet.html` |
+| live DOM, 2026‑11‑29 | MCP browser | reader header, version popover, More menu, audio bar, companion panel, full screen, shortcuts dialog, reference search | `reference/interactions/top-bar.md`, reproduced class-for-class in `src/shell.rs` and `src/search_panel.rs` |
 
 The first two captures were *controlled replays* of locally localized fixtures,
 not live observations of bible.com. The 2026‑11‑28 observations are live:

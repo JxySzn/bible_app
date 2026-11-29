@@ -673,6 +673,7 @@ fn CompanionPanel(companion_open: Signal<bool>) -> Element {
 
 #[component]
 fn AudioBar(audio_open: Signal<bool>) -> Element {
+    let mut playing = use_signal(|| true);
     rsx! {
         section {
             class: "yv-audio-bar fixed inset-x-0 bottom-0 z-sticky hidden border-t-small border-solid border-subtle bg-canvas md:block lg:ms-[var(--rail-w)]",
@@ -685,8 +686,15 @@ fn AudioBar(audio_open: Signal<bool>) -> Element {
                         span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::BACK_10 }
                     }
                     button { class: "relative inline-flex size-12 items-center justify-center rounded-full text-primary hover:bg-button-ghost-hovered-fill",
-                        r#type: "button", aria_label: "Pause",
-                        span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::PAUSE }
+                        r#type: "button",
+                        aria_label: if *playing.read() { "Pause" } else { "Play" },
+                        onclick: move |_| {
+                            let next = !*playing.read();
+                            playing.set(next);
+                        },
+                        span { class: "flex shrink-0 *:size-full size-6",
+                            dangerous_inner_html: if *playing.read() { icons::PAUSE } else { icons::PLAY }
+                        }
                     }
                     button { class: "relative inline-flex size-12 items-center justify-center rounded-full text-primary hover:bg-button-ghost-hovered-fill",
                         r#type: "button", aria_label: "Forward 10 seconds",

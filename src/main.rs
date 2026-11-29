@@ -106,8 +106,8 @@ fn App() -> Element {
     let mut companion_open = use_signal(|| false);
     let mut focus_mode = use_signal(|| false);
     let mut shortcuts_open = use_signal(|| false);
-    let mut reader_settings_open = use_signal(|| false);
-    let mut version_query = use_signal(|| String::new());
+    let reader_settings_open = use_signal(|| false);
+    let version_query = use_signal(|| String::new());
 
     // Global listeners are installed once, for the lifetime of the document.
     let escape_eval = use_hook(|| {

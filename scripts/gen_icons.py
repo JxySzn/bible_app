@@ -63,6 +63,7 @@ def main() -> None:
     out += block(HEADER, header)
     out += block(extra_names, extra)
     OUT.parent.mkdir(parents=True, exist_ok=True)
+    out.append('\n// Live-captured top-bar icons are maintained separately.\ninclude!("icons_topbar.rs");\n')
     OUT.write_text("\n".join(out))
     print(f"wrote {OUT.relative_to(ROOT)} ({len(ASIDE) + len(HEADER) + len(extra)} icons)")
 
