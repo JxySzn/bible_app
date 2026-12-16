@@ -288,6 +288,7 @@ dependencies = [
  "bible-core",
  "bible-store",
  "dioxus",
+ "tokio",
 ]
 
 [[package]]

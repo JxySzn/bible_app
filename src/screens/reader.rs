@@ -72,11 +72,16 @@ pub fn Reader(
     number: Signal<u16>,
     books_open: Signal<bool>,
     reader_settings_open: Signal<bool>,
+    account: Signal<crate::account::AccountState>,
+    on_highlight_changed: EventHandler<(u32, String, Option<String>)>,
+    on_note_saved: EventHandler<String>,
 ) -> Element {
     let _ = screen;
     let mut settings_open = reader_settings_open;
     let mut selected = use_signal(|| None::<(String, String)>);
-    let mut highlight = use_signal(|| None::<&'static str>);
+    let mut note_open = use_signal(|| false);
+    let mut note_text = use_signal(String::new);
+    let mut last_pull = use_signal(|| None::<(u32, String)>);
     let mut font_size = use_signal(|| 18u16);
     let mut serif = use_signal(|| true);
     let mut footnotes = use_signal(|| true);
@@ -149,6 +154,49 @@ pub fn Reader(
         ));
     });
 
+    // Re-apply stored highlights whenever the chapter, version, or sync
+    // state changes. Offline markup carries data-usfm per verse; the
+    // Platform HTML path records/pulls the same rows (best-effort paint).
+    use_effect(move || {
+        if *fixture.read() {
+            return;
+        }
+        let _tick = account.read().sync_tick;
+        let bid = yv_version.read().unwrap_or(0);
+        let prefix = format!("{}.{}", book.read(), number.read());
+        let Some(store) = crate::account::user_store() else { return };
+        let rows = store.highlights_with_prefix(bid, &prefix);
+        let mut script = String::new();
+        for (usfm, color) in rows {
+            script.push_str(&format!(
+                "document.querySelectorAll('[data-usfm=\"{usfm}\"]').forEach(e=>e.style.backgroundColor='#{color}');"
+            ));
+        }
+        if !script.is_empty() {
+            document::eval(&script);
+        }
+    });
+
+    // Signed in on a Platform version: pull this chapter's server
+    // highlights once per (version, chapter). Completion bumps sync_tick,
+    // which re-runs the paint effect above.
+    use_effect(move || {
+        if *fixture.read() {
+            return;
+        }
+        if account.read().status != crate::account::AccountStatus::SignedIn {
+            return;
+        }
+        let Some(bid) = *yv_version.read() else { return };
+        let chapter = format!("{}.{}", book.read(), number.read());
+        let key = (bid, chapter.clone());
+        if *last_pull.read() == Some(key.clone()) {
+            return;
+        }
+        last_pull.set(Some(key));
+        crate::account::pull_chapter_highlights(account, bid, chapter);
+    });
+
     let use_fixture = *fixture.read();
     let current_book = if use_fixture { "GEN".to_owned() } else { book.read().clone() };
     let current_number = if use_fixture { 1 } else { *number.read() };
@@ -181,6 +229,10 @@ pub fn Reader(
     };
 
     let selected_ref = selected.read().clone();
+    let bid_now = yv_version.read().unwrap_or(0);
+    let sel_color: Option<String> = selected_ref.as_ref().and_then(|(usfm, _)| {
+        crate::account::user_store().and_then(|s| s.highlight_color(bid_now, usfm))
+    });
     let verse_title = selected_ref.as_ref().map(|(usfm, _)| {
         let label = usfm.rsplit('.').next().unwrap_or("1");
         format!("{title} {current_number}:{label}")
@@ -395,7 +447,10 @@ pub fn Reader(
                             button {
                                 class: "relative inline-flex items-center justify-center rounded-full size-12 text-primary hover:bg-button-ghost-hovered-fill",
                                 r#type: "button", aria_label: "Cancel",
-                                onclick: move |_| selected.set(None),
+                                onclick: move |_| {
+                                    selected.set(None);
+                                    note_open.set(false);
+                                },
                                 span { class: "flex shrink-0 *:size-full size-6", dangerous_inner_html: icons::CLOSE }
                             }
                         }
@@ -404,21 +459,100 @@ pub fn Reader(
                                 legend { class: "sr-only", "Highlight" }
                                 for (id, color) in HIGHLIGHTS {
                                     button {
-                                        class: format!("{} {}", HL_BTN, if *highlight.read() == Some(id) { "outline-2 outline-offset-[-4px] outline-contrast" } else { "" }),
+                                        class: format!("{} {}", HL_BTN, if sel_color.as_deref() == Some(id) { "outline-2 outline-offset-[-4px] outline-contrast" } else { "" }),
                                         r#type: "button", aria_label: "Highlight {id}",
                                         onclick: move |_| {
                                             let current = selected.read().clone();
                                             if let Some((usfm, _)) = current {
+                                                let bid = yv_version.read().unwrap_or(0);
+                                                let existing = crate::account::user_store()
+                                                    .and_then(|s| s.highlight_color(bid, &usfm));
+                                                // Tapping the active color again clears
+                                                // the highlight (official SDK behavior).
+                                                let (new_color, css) = if existing.as_deref() == Some(id) {
+                                                    (None, "transparent")
+                                                } else {
+                                                    (Some(id), color)
+                                                };
+                                                if let Some(store) = crate::account::user_store() {
+                                                    store.upsert_highlight(
+                                                        bid,
+                                                        &usfm,
+                                                        new_color,
+                                                        bible_store::user_data::now_unix(),
+                                                    );
+                                                }
                                                 let script = format!(
                                                     "document.querySelectorAll({sel}).forEach(e=>e.style.backgroundColor={c});",
                                                     sel = js_string(&format!("[data-usfm=\"{}\"]", usfm)),
-                                                    c = js_string(color),
+                                                    c = js_string(css),
                                                 );
                                                 document::eval(&script);
+                                                on_highlight_changed.call((
+                                                    bid,
+                                                    usfm.clone(),
+                                                    new_color.map(str::to_owned),
+                                                ));
                                             }
-                                            highlight.set(Some(id));
                                         },
                                         span { class: "size-8 rounded-full", "data-testid": id, style: "background-color:{color}" }
+                                    }
+                                }
+                            }
+                        }
+                        if *note_open.read() {
+                            div { class: "yv-note-editor",
+                                textarea {
+                                    placeholder: "Write a note…",
+                                    value: note_text.read().clone(),
+                                    oninput: move |e| note_text.set(e.value()),
+                                }
+                                div { class: "yv-note-editor-row",
+                                    button { r#type: "button",
+                                        onclick: move |_| {
+                                            note_open.set(false);
+                                            note_text.set(String::new());
+                                        },
+                                        "Cancel"
+                                    }
+                                    button { r#type: "button",
+                                        onclick: move |_| {
+                                            let text = note_text.read().trim().to_owned();
+                                            let verse = selected.read().clone();
+                                            if !text.is_empty() {
+                                                if let (Some((usfm, _)), Some(store)) =
+                                                    (verse, crate::account::user_store())
+                                                {
+                                                    let bid = yv_version.read().unwrap_or(0);
+                                                    let now = bible_store::user_data::now_unix();
+                                                    let note = bible_store::user_data::LocalNote {
+                                                        local_id: bible_store::user_data::new_uuid(),
+                                                        server_id: None,
+                                                        request_id: bible_store::user_data::new_uuid(),
+                                                        title: None,
+                                                        content: text,
+                                                        color: None,
+                                                        bible_id: if bid == 0 { None } else { Some(bid) },
+                                                        passage_id: Some(usfm),
+                                                        language_tag: Some("en".into()),
+                                                        tags: Vec::new(),
+                                                        status: "private".into(),
+                                                        created_at: now,
+                                                        updated_at: now,
+                                                        dirty: true,
+                                                        deleted: false,
+                                                    };
+                                                    let local_id = note.local_id.clone();
+                                                    if store.create_note(&note) && bid != 0 {
+                                                        on_note_saved.call(local_id);
+                                                    }
+                                                }
+                                            }
+                                            note_open.set(false);
+                                            note_text.set(String::new());
+                                            selected.set(None);
+                                        },
+                                        "Save Note"
                                     }
                                 }
                             }
@@ -428,6 +562,10 @@ pub fn Reader(
                                 button {
                                     class: ACTION_BTN, r#type: "button",
                                     onclick: move |_| {
+                                        if label == "Note" {
+                                            note_open.set(true);
+                                            return;
+                                        }
                                         if label == "Copy" {
                                             if let Some((_, text)) = selected.read().clone() {
                                                 document::eval(&format!(

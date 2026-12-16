@@ -659,6 +659,29 @@ mod tests {
         assert_eq!(session_file_in(None, None), None);
     }
 
+
+    // RSA fixture generated with openssl (throwaway key, committed only as
+    // public parts + one signature). aud="test-app-key", nonce="test-nonce",
+    // exp=2100-01-01 so the fixture never rots.
+    const FIXTURE_TOKEN: &str = "eyJhbGciOiJSUzI1NiIsImtpZCI6InRlc3Qta2V5LTEiLCJ0eXAiOiJKV1QifQ.eyJzdWIiOiIxMTExMTExMS0yMjIyLTMzMzMtNDQ0NC01NTU1NTU1NTU1NTUiLCJ5dnBfaWQiOiIxMTExMTExMS0yMjIyLTMzMzMtNDQ0NC01NTU1NTU1NTU1NTUiLCJuYW1lIjoiVGVzdCBVc2VyIiwiZW1haWwiOiJ0QGV4YW1wbGUuY29tIiwibm9uY2UiOiJ0ZXN0LW5vbmNlIiwiaXNzIjoiaHR0cHM6Ly9hcGkueW91dmVyc2lvbi5jb20vYXV0aC90b2tlbiIsImF1ZCI6InRlc3QtYXBwLWtleSIsImV4cCI6NDEwMjQ0NDgwMCwiaWF0IjoxNzAwMDAwMDAwfQ.FGlXO-3-bPqpvAvQIeR5aKWFUF_1uB_42WPH09m7ENci0yhZz8f5qkK2Bt2knuc13J6ps781kDln5eH0kQQRk31NAnaoRw3j2EjEYgnUq9Aib51_pMqyYS4AlKpWRbGqnuVJBKTybMhpRw7Sv8a674Y7vVaYWIKJcK_sPH988XzOeG4enWUzVLxmGyP88zJ6LEYHBTB_OlibuK_WyLZB2vyXPoO1OVbyHpVV7HtsOSZscM4Dxbl54ZfFlzXsL0NhzIQDIlqbNHkaN-qVahl7srd29hHhSxu98Cn9AqLGU9msogOFg7pBTv1AAnvAuGxuK0PfeoBAO4Dk9DRFxYddfQ";
+    const FIXTURE_JWKS: &str = r#"{"keys": [{"kty": "RSA", "use": "sig", "kid": "test-key-1", "alg": "RS256", "n": "lE5o7KmV7yZESgFdWbqwCuylapEz0iKfnTf3am7QysOiM83PDMgRRJwQsHuz5nyvhM5kXKEAvhRDmLI4z0mN6SwLGRJxstlp_ye2gr0fe4M3hlbCc-oNjqHGXtFR9EWXUg3mEsGVCUF6yXJLWQXgyYBtTm9cMRsilui7HJNKORQ1iADvck9JuI3m89LpFOHWCeCGf4cAFbNnIu6A_r1-5AEnb5ow59yhjosUlKV2tYtv1WnP-HWo0ytGrSYY4huvfb4W3GIxTWWgN35znIwzVbDWg1-NAWn3ZaiDcIJqum7I0zHvGxdi6gcmbKzkDaeYiT4jd0sfAg8mk5A4lDZvDw", "e": "AQAB"}]}"#;
+
+    #[test]
+    fn id_token_verifies() {
+        let info = verify_id_token(FIXTURE_TOKEN, "test-app-key", Some("test-nonce"), FIXTURE_JWKS)
+            .expect("valid RS256 ID token verifies");
+        assert_eq!(info.id, "11111111-2222-3333-4444-555555555555");
+        assert_eq!(info.name.as_deref(), Some("Test User"));
+        assert_eq!(info.email.as_deref(), Some("t@example.com"));
+    }
+
+    #[test]
+    fn id_token_rejects_wrong_audience_and_nonce() {
+        assert!(verify_id_token(FIXTURE_TOKEN, "other-app", None, FIXTURE_JWKS).is_err());
+        assert!(verify_id_token(FIXTURE_TOKEN, "test-app-key", Some("wrong"), FIXTURE_JWKS).is_err());
+        assert!(verify_id_token(FIXTURE_TOKEN, "test-app-key", None, "{}").is_err());
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn session_round_trip_and_permissions() {

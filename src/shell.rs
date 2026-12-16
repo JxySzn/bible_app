@@ -48,6 +48,10 @@ pub fn Shell(
     focus_mode: Signal<bool>,
     shortcuts_open: Signal<bool>,
     reader_settings_open: Signal<bool>,
+    account: Signal<crate::account::AccountState>,
+    on_sign_in: EventHandler<()>,
+    on_sign_out: EventHandler<()>,
+    on_sync: EventHandler<()>,
     children: Element,
 ) -> Element {
     rsx! {
@@ -58,7 +62,8 @@ pub fn Shell(
                     screen, fixture, yv_label, book, number, books_open, search, results_query, dark,
                     account_open, account_closing, version_open, version_closing, version_query,
                     more_open, more_closing, audio_open, companion_open, focus_mode,
-                    reader_settings_open, shortcuts_open,
+                    reader_settings_open, shortcuts_open, account,
+                    on_sign_in, on_sign_out, on_sync,
                 }
                 main { class: "flex-1 outline-hidden", id: "main", tabindex: "-1",
                     {children}
@@ -74,7 +79,7 @@ pub fn Shell(
                         }
                     }
                     if *companion_open.read() {
-                        CompanionPanel { companion_open }
+                        CompanionPanel { companion_open, book, number }
                     }
                     if *audio_open.read() {
                         AudioBar { audio_open }
@@ -226,6 +231,10 @@ fn TopBar(
     focus_mode: Signal<bool>,
     reader_settings_open: Signal<bool>,
     shortcuts_open: Signal<bool>,
+    account: Signal<crate::account::AccountState>,
+    on_sign_in: EventHandler<()>,
+    on_sign_out: EventHandler<()>,
+    on_sync: EventHandler<()>,
 ) -> Element {
 
     // `account_closing` is set by whichever handler closes the menu (avatar,
@@ -253,6 +262,19 @@ fn TopBar(
         "yv-account-panel"
     };
     let account_expanded = if *account_open.read() { "true" } else { "false" };
+
+    // Sign-in/sync state for the account menu. Fixture frames render the
+    // captured static buttons below, byte-identical to the live DOM.
+    let acct = account.read().clone();
+    let is_fixture = *fixture.read();
+    let acct_name = acct
+        .user_name
+        .clone()
+        .or_else(|| acct.user_email.clone())
+        .unwrap_or_else(|| "Signed in".to_string());
+    let synced_label = acct
+        .last_synced_at
+        .map(|ts| crate::account::fmt_hhmm_utc(ts));
 
     // Fixture frames show the captured "NIV" label; live frames show the
     // currently selected translation ("WEB" offline, else the Platform
@@ -451,9 +473,58 @@ fn TopBar(
                                         }
                                     }
                                 }
-                                div { class: "yv-menu-actions",
-                                    button { class: "yv-menu-btn", r#type: "button", "Sign In" }
-                                    button { class: "yv-menu-btn", r#type: "button", "Create Account" }
+                                if is_fixture {
+                                    div { class: "yv-menu-actions",
+                                        button { class: "yv-menu-btn", r#type: "button", "Sign In" }
+                                        button { class: "yv-menu-btn", r#type: "button", "Create Account" }
+                                    }
+                                } else if acct.status == crate::account::AccountStatus::SigningIn {
+                                    div { class: "yv-menu-actions",
+                                        button { class: "yv-menu-btn", r#type: "button", disabled: true, "Waiting for browser sign-in…" }
+                                    }
+                                    p { class: "yv-account-note",
+                                        "Complete sign-in in your browser. It opens login.youversion.com and returns here automatically (times out after 5 minutes)."
+                                    }
+                                } else if acct.status == crate::account::AccountStatus::SignedIn {
+                                    div { class: "yv-menu-actions",
+                                        div { class: "yv-account-user", "{acct_name}" }
+                                        button { class: "yv-menu-btn", r#type: "button",
+                                            disabled: acct.busy,
+                                            onclick: move |_| on_sync.call(()),
+                                            if acct.busy { "Syncing…" } else { "Sync Now" }
+                                        }
+                                        button { class: "yv-menu-btn", r#type: "button",
+                                            onclick: move |_| on_sign_out.call(()),
+                                            "Sign Out"
+                                        }
+                                    }
+                                    if let Some(t) = synced_label.clone() {
+                                        p { class: "yv-account-note", "Last synced {t} UTC. Highlights and notes sync with your YouVersion account." }
+                                    }
+                                    p { class: "yv-account-note",
+                                        "Bookmarks and reading plans can't sync: YouVersion's API doesn't support them."
+                                    }
+                                } else {
+                                    div { class: "yv-menu-actions",
+                                        button { class: "yv-menu-btn", r#type: "button",
+                                            onclick: move |_| on_sign_in.call(()),
+                                            "Sign In"
+                                        }
+                                        button { class: "yv-menu-btn", r#type: "button",
+                                            onclick: move |_| on_sign_in.call(()),
+                                            "Create Account"
+                                        }
+                                    }
+                                    if !acct.has_app_key {
+                                        p { class: "yv-account-note",
+                                            "Sign-in needs a YouVersion Platform app: register at platform.youversion.com, add callback http://localhost:8765/callback, then put your App Key in ~/.config/bible-app/youversion-app-key."
+                                        }
+                                    }
+                                }
+                                if !is_fixture {
+                                    if let Some(err) = acct.error.clone() {
+                                        p { class: "yv-account-error", "{err}" }
+                                    }
                                 }
                                 div { class: "yv-appearance-wrap",
                                     fieldset { class: "yv-appearance",
@@ -763,7 +834,22 @@ fn MoreMenu(
 }
 
 #[component]
-fn CompanionPanel(companion_open: Signal<bool>) -> Element {
+fn CompanionPanel(
+    companion_open: Signal<bool>,
+    book: Signal<String>,
+    number: Signal<u16>,
+) -> Element {
+    // Explore is the captured default (fixture byte-identical); Notes lists
+    // this chapter's locally stored notes (synced when signed in).
+    let mut notes_tab = use_signal(|| false);
+    let show_notes = *notes_tab.read();
+    let chapter_notes = if show_notes {
+        crate::account::user_store()
+            .map(|s| s.notes_for_chapter(&book.read(), *number.read()))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     rsx! {
         aside {
             class: "yv-companion-panel fixed end-10 top-[76px] bottom-[var(--audio-bar-h)] z-sticky flex w-[286px] flex-col rounded-16 bg-surface-elevated-primary p-4 shadow-light-2 dark:shadow-dark-4",
@@ -771,8 +857,14 @@ fn CompanionPanel(companion_open: Signal<bool>) -> Element {
             style: "position:fixed;top:76px;right:40px;bottom:var(--audio-bar-h);width:286px;",
             tabindex: "-1",
             div { class: "flex h-10 shrink-0 items-center border-b-small border-solid border-subtle",
-                button { class: "font-bold text-16 text-primary", r#type: "button", "Explore" }
-                button { class: "ms-5 text-16 text-secondary", r#type: "button", "Notes" }
+                button { class: if show_notes { "text-16 text-secondary" } else { "font-bold text-16 text-primary" },
+                    r#type: "button",
+                    onclick: move |_| notes_tab.set(false),
+                    "Explore" }
+                button { class: if show_notes { "ms-5 font-bold text-16 text-primary" } else { "ms-5 text-16 text-secondary" },
+                    r#type: "button",
+                    onclick: move |_| notes_tab.set(true),
+                    "Notes" }
                 button {
                     class: "ms-auto flex size-8 items-center justify-center rounded-full text-primary hover:bg-utility-active-selected",
                     r#type: "button", aria_label: "Close companion panel",
@@ -787,12 +879,29 @@ fn CompanionPanel(companion_open: Signal<bool>) -> Element {
                         r#type: "search", placeholder: "Find verses containing..." }
                 }
             }
-            p { class: "pbs-2 text-11 font-medium uppercase text-tertiary", "Explanations, videos and more" }
-            for label in ["About this Book", "About this Chapter", "Keep Exploring"] {
-                button { class: "flex w-full items-center justify-between rounded-8 px-1 py-3 text-start text-14 text-primary hover:bg-utility-active-selected",
-                    r#type: "button", "{label}" }
+            if show_notes {
+                p { class: "pbs-2 text-11 font-medium uppercase text-tertiary", "Notes in this chapter" }
+                if chapter_notes.is_empty() {
+                    p { class: "pbs-2 text-14 text-secondary",
+                        "No notes yet. Tap a verse, then tap Note to write one."
+                    }
+                }
+                for note in chapter_notes.iter() {
+                    div { class: "yv-note-item",
+                        span { class: "text-12 font-bold text-primary",
+                            "{note.passage_id.clone().unwrap_or_default()}"
+                        }
+                        p { class: "mbe-0 text-14 text-primary", "{note.content}" }
+                    }
+                }
+            } else {
+                p { class: "pbs-2 text-11 font-medium uppercase text-tertiary", "Explanations, videos and more" }
+                for label in ["About this Book", "About this Chapter", "Keep Exploring"] {
+                    button { class: "flex w-full items-center justify-between rounded-8 px-1 py-3 text-start text-14 text-primary hover:bg-utility-active-selected",
+                        r#type: "button", "{label}" }
+                }
+                p { class: "pbs-2 pt-4 text-11 font-medium uppercase text-tertiary", "Related passages" }
             }
-            p { class: "pbs-2 pt-4 text-11 font-medium uppercase text-tertiary", "Related passages" }
         }
     }
 }

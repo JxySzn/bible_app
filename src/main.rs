@@ -1,3 +1,4 @@
+mod account;
 mod book_picker;
 mod icons;
 mod screens;
@@ -94,7 +95,7 @@ fn App() -> Element {
     // always uses). `Some(id)` is a numeric Platform bible id discovered via
     // `bible_api::BibleClient::list_bibles` — never hardcoded, because each
     // App Key is only licensed for a subset of versions.
-    let yv_version = use_signal(|| None::<u32>);
+    let mut yv_version = use_signal(|| None::<u32>);
     let yv_label = use_signal(|| "WEB".to_string());
     let yv_key_ready = use_signal(|| bible_api::has_app_key());
 
@@ -123,6 +124,73 @@ fn App() -> Element {
     let mut shortcuts_open = use_signal(|| false);
     let reader_settings_open = use_signal(|| false);
     let version_query = use_signal(|| String::new());
+
+    // YouVersion account sign-in + sync state (see `account` module).
+    // Fixture frames never restore a session or touch the network.
+    let account_state = use_signal(|| {
+        account::AccountState::signed_out(bible_api::has_app_key())
+    });
+    let mut position_restored = use_signal(|| false);
+
+    let chapter_scope = move |book: &Signal<String>,
+                              number: &Signal<u16>,
+                              yv_version: &Signal<Option<u32>>|
+     -> Option<(u32, String)> {
+        (*yv_version.read()).map(|id| (id, format!("{}.{}", book.read(), number.read())))
+    };
+
+    // Restore reading position + any saved sign-in session once at startup.
+    // Position persistence below waits for `position_restored` so the
+    // mount-time defaults cannot overwrite the saved position first.
+    use_future(move || async move {
+        if *fixture.read() {
+            position_restored.set(true);
+            return;
+        }
+        if let Some(store) = account::user_store() {
+            if let Some((saved_book, saved_chapter, saved_bible)) = store.position() {
+                book.set(saved_book);
+                number.set(saved_chapter);
+                if let Some(id) = saved_bible {
+                    if bible_api::has_app_key() {
+                        yv_version.set(Some(id));
+                    }
+                }
+            }
+        }
+        position_restored.set(true);
+        let scope = chapter_scope(&book, &number, &yv_version);
+        account::restore(account_state, scope);
+    });
+
+    use_effect(move || {
+        if *fixture.read() || !*position_restored.read() {
+            return;
+        }
+        let b = book.read().clone();
+        let n = *number.read();
+        let v = *yv_version.read();
+        if let Some(store) = account::user_store() {
+            store.set_position(&b, n, v);
+        }
+    });
+
+    let on_sign_in = move |_| {
+        let scope = chapter_scope(&book, &number, &yv_version);
+        account::sign_in(account_state, scope);
+    };
+    let on_sign_out = move |_| account::sign_out(account_state);
+    let on_sync = move |_| {
+        let scope = chapter_scope(&book, &number, &yv_version);
+        account::sync_now(account_state, scope);
+    };
+    let on_highlight_changed =
+        move |(bid, passage, color): (u32, String, Option<String>)| {
+            account::push_highlight(account_state, bid, passage, color);
+        };
+    let on_note_saved = move |local_id: String| {
+        account::push_note(account_state, local_id);
+    };
 
     // Global listeners are installed once, for the lifetime of the document.
     let escape_eval = use_hook(|| {
@@ -320,10 +388,14 @@ fn App() -> Element {
                     focus_mode,
                     shortcuts_open,
                     reader_settings_open,
+                    account: account_state,
+                    on_sign_in,
+                    on_sign_out,
+                    on_sync,
                     match *screen.read() {
                         Screen::Home => rsx! { Home { screen } },
                         Screen::Reader => rsx! {
-                            Reader { screen, fixture, yv_version, yv_label, book, number, books_open, reader_settings_open }
+                            Reader { screen, fixture, yv_version, yv_label, book, number, books_open, reader_settings_open, account: account_state, on_highlight_changed, on_note_saved }
                         },
                         Screen::SearchResults => rsx! {
                             SearchResults { results_query, screen, book, number, fixture, yv_version, yv_label }

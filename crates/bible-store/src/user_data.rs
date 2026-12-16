@@ -39,7 +39,7 @@ pub fn parse_rfc3339_to_unix(s: &str) -> Option<i64> {
     if dparts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    let (hms, offset_secs) = if let Some((h, rest)) = time.split_once('Z') {
+    let (hms, offset_secs) = if let Some((h, _rest)) = time.split_once('Z') {
         (h, 0i64)
     } else if let Some((h, rest)) = time.rsplit_once('+') {
         let mut p = rest.split(':');
@@ -461,16 +461,19 @@ impl UserStore {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let Ok(conn) = self.conn.lock() else { return false };
-            let _ = conn.execute(
-                "UPDATE notes SET deleted = 1, dirty = 1, updated_at = ?2 WHERE local_id = ?1 AND server_id IS NOT NULL",
-                rusqlite::params![local_id, now],
-            );
-            conn.execute(
-                "DELETE FROM notes WHERE local_id = ?1 AND server_id IS NULL",
-                rusqlite::params![local_id],
-            )
-            .map(|n| n > 0)
-            .unwrap_or(false)
+            let tombstoned = conn
+                .execute(
+                    "UPDATE notes SET deleted = 1, dirty = 1, updated_at = ?2 WHERE local_id = ?1 AND server_id IS NOT NULL",
+                    rusqlite::params![local_id, now],
+                )
+                .unwrap_or(0);
+            let purged = conn
+                .execute(
+                    "DELETE FROM notes WHERE local_id = ?1 AND server_id IS NULL",
+                    rusqlite::params![local_id],
+                )
+                .unwrap_or(0);
+            tombstoned > 0 || purged > 0
         }
         #[cfg(target_arch = "wasm32")]
         {

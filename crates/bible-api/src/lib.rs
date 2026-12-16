@@ -1500,3 +1500,170 @@ mod mock_tests {
         ));
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod user_data_mock_tests {
+    //! Canned server for the sign-in/user-data surface: token exchange and
+    //! refresh, JWKS, highlights CRUD, notes pagination + CRUD. Records the
+    //! last Authorization/App-Key headers so tests can prove both are sent.
+    use super::*;
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Seen {
+        auth: Vec<String>,
+        app_key: Vec<String>,
+        token_bodies: Vec<String>,
+    }
+
+    fn start_server() -> (String, Arc<Mutex<Seen>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let seen2 = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { break };
+                let mut buf = vec![0u8; 16384];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                {
+                    let mut g = seen2.lock().unwrap();
+                    for line in req.lines() {
+                        let lower = line.to_ascii_lowercase();
+                        if let Some(v) = lower.strip_prefix("authorization:") {
+                            g.auth.push(v.trim().to_owned());
+                        }
+                        if let Some(v) = lower.strip_prefix("x-yvp-app-key:") {
+                            g.app_key.push(v.trim().to_owned());
+                        }
+                    }
+                }
+                let note1 = r#"{"id":"401","title":"One","content":"first","color":"44aa44","passage":{"bible_id":3034,"passage_id":"JHN.3.16"},"language_tag":"en","tags":["faith"],"status":"private","created_dt":"2026-10-23T17:00:00Z","updated_dt":null}"#;
+                let note2 = r#"{"id":"402","title":null,"content":"second","color":null,"passage":null,"language_tag":null,"tags":[],"status":"private","created_dt":"2026-10-23T18:00:00Z","updated_dt":"2026-10-23T18:05:00Z"}"#;
+                let (code, reason, body): (u16, &str, String) =
+                    if req.starts_with("POST /auth/token") {
+                        seen2.lock().unwrap().token_bodies.push(req.clone());
+                        if req.contains("grant_type=refresh_token") {
+                            (200, "OK", r#"{"access_token":"a2","token_type":"Bearer","expires_in":3599,"refresh_token":"r2","scope":"openid profile"}"#.to_string())
+                        } else {
+                            (200, "OK", r#"{"access_token":"a1","token_type":"Bearer","expires_in":"3599","refresh_token":"r1","scope":"openid profile email read_notes write_notes"}"#.to_string())
+                        }
+                    } else if req.contains("/.well-known/jwks.json") {
+                        (200, "OK", r#"{"keys":[]}"#.to_string())
+                    } else if req.starts_with("GET /v1/highlights") && req.contains("passage_id=GEN.1") {
+                        (204, "No Content", String::new())
+                    } else if req.starts_with("GET /v1/highlights") {
+                        (200, "OK", r#"{"data":[{"bible_id":3034,"passage_id":"MAT.1.1","color":"44aa44"}]}"#.to_string())
+                    } else if req.starts_with("POST /v1/highlights") {
+                        (201, "Created", r#"{"bible_id":3034,"passage_id":"MAT.1.1","color":"ffcc00"}"#.to_string())
+                    } else if req.starts_with("DELETE /v1/highlights/") {
+                        (204, "No Content", String::new())
+                    } else if req.starts_with("GET /v1/notes") && req.contains("page_token=tok2") {
+                        (200, "OK", format!(r#"{{"data":[{note2}],"next_page_token":null}}"#))
+                    } else if req.starts_with("GET /v1/notes") {
+                        (200, "OK", format!(r#"{{"data":[{note1}],"next_page_token":"tok2"}}"#))
+                    } else if req.starts_with("POST /v1/notes") {
+                        (201, "Created", r#"{"id":"777","title":null,"content":"new note","color":null,"passage":{"bible_id":3034,"passage_id":"JHN.3.16"},"language_tag":null,"tags":[],"status":"private","created_dt":"2026-10-23T17:00:00Z","updated_dt":null}"#.to_string())
+                    } else if req.starts_with("PATCH /v1/notes/777") {
+                        (200, "OK", r#"{"id":"777","title":null,"content":"edited","color":null,"passage":null,"language_tag":null,"tags":[],"status":"private","created_dt":"2026-10-23T17:00:00Z","updated_dt":"2026-10-23T17:05:00Z"}"#.to_string())
+                    } else if req.starts_with("DELETE /v1/notes/") {
+                        (204, "No Content", String::new())
+                    } else {
+                        (404, "Not Found", r#"{"error":"not_found","error_description":"nope"}"#.to_string())
+                    };
+                let resp = format!(
+                    "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        (format!("http://{addr}/v1"), seen)
+    }
+
+    #[tokio::test]
+    async fn token_exchange_and_refresh_shapes() {
+        let (base, seen) = start_server();
+        let c = BibleClient::with_base_url("test-key", base);
+        let tokens = c
+            .exchange_code("CODE123", "verifier-x", "http://localhost:8765/callback")
+            .await
+            .unwrap();
+        assert_eq!(tokens.access_token, "a1");
+        assert_eq!(tokens.expires_in, 3599); // string form tolerated
+        assert_eq!(tokens.refresh_token.as_deref(), Some("r1"));
+        let bodies = seen.lock().unwrap().token_bodies.clone();
+        assert!(bodies[0].contains("grant_type=authorization_code"), "{}", bodies[0]);
+        assert!(bodies[0].contains("code=CODE123"));
+        assert!(bodies[0].contains("code_verifier=verifier-x"));
+        assert!(bodies[0].contains("client_id=test-key"));
+
+        let rotated = c.refresh_tokens("r1").await.unwrap();
+        assert_eq!(rotated.access_token, "a2");
+        assert_eq!(rotated.refresh_token.as_deref(), Some("r2"));
+        let bodies = seen.lock().unwrap().token_bodies.clone();
+        assert!(bodies[1].contains("grant_type=refresh_token"));
+        assert!(bodies[1].contains("refresh_token=r1"));
+    }
+
+    #[tokio::test]
+    async fn highlights_and_notes_round_trip() {
+        let (base, seen) = start_server();
+        let c = BibleClient::with_base_url("test-key", base);
+
+        let hs = c.list_highlights("tok", 3034, "MAT.1").await.unwrap();
+        assert_eq!(hs.len(), 1);
+        assert_eq!(hs[0].color, "44aa44");
+        assert!(c.list_highlights("tok", 3034, "GEN.1").await.unwrap().is_empty());
+
+        let created = c.upsert_highlight("tok", 3034, "MAT.1.1", "FFCC00").await.unwrap();
+        assert_eq!(created.color, "ffcc00");
+        c.delete_highlight("tok", 3034, "MAT.1.1").await.unwrap();
+
+        let all = c.list_all_notes("tok", Some("JHN.3"), Some(3034)).await.unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].id, "402");
+
+        let create = NoteCreate {
+            request_id: "2f8c5d2e-6f6c-4b4f-9b36-8c1b5a17d3f9".into(),
+            content: "new note".into(),
+            status: "private".into(),
+            title: None,
+            color: None,
+            passage: Some(NotePassage { bible_id: 3034, passage_id: "JHN.3.16".into() }),
+            language_tag: None,
+            tags: vec![],
+        };
+        let note = c.create_note("tok", &create).await.unwrap();
+        assert_eq!(note.id, "777");
+
+        let patch = NotePatch { content: Some("edited".into()), ..Default::default() };
+        let updated = c.update_note("tok", "777", &patch).await.unwrap();
+        assert_eq!(updated.content, "edited");
+        c.delete_note("tok", "777").await.unwrap();
+
+        let g = seen.lock().unwrap();
+        assert!(g.auth.iter().all(|h| h.eq_ignore_ascii_case("Bearer tok")), "{:?}", g.auth);
+        assert!(g.app_key.iter().all(|h| h == "test-key"), "{:?}", g.app_key);
+        assert!(!g.auth.is_empty());
+    }
+
+    #[tokio::test]
+    async fn user_data_validation_before_network() {
+        let c = BibleClient::with_base_url("test-key", "http://127.0.0.1:9/v1");
+        assert!(matches!(c.list_highlights("", 3034, "MAT.1").await, Err(ApiError::Validation(_))));
+        assert!(matches!(c.list_highlights("tok", 0, "MAT.1").await, Err(ApiError::Validation(_))));
+        assert!(matches!(c.upsert_highlight("tok", 3034, "MAT.1.1", "red").await, Err(ApiError::Validation(_))));
+        assert!(matches!(c.upsert_highlight("tok", 3034, "../x", "aabbcc").await, Err(ApiError::Validation(_))));
+        let bad = NoteCreate {
+            request_id: "".into(),
+            content: "x".into(),
+            status: "private".into(),
+            title: None, color: None, passage: None, language_tag: None, tags: vec![],
+        };
+        assert!(matches!(c.create_note("tok", &bad).await, Err(ApiError::Validation(_))));
+    }
+}
