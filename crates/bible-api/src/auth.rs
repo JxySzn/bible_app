@@ -482,7 +482,13 @@ pub async fn wait_for_sign_in(
 
     let url = url::Url::parse(redirect_uri)
         .map_err(|e| ApiError::Validation(format!("bad redirect_uri: {e}")))?;
-    let host = url.host_str().unwrap_or("localhost").to_owned();
+    // Bind IPv4 loopback explicitly: "localhost" may resolve to ::1 first,
+    // while browsers/clients commonly dial 127.0.0.1. The redirect_uri
+    // string itself stays "localhost" (it must match the Portal entry).
+    let host = match url.host_str().unwrap_or("localhost") {
+        "localhost" => "127.0.0.1".to_owned(),
+        other => other.to_owned(),
+    };
     let port = url.port().unwrap_or(8765);
     let path = url.path().to_owned();
     let listener = tokio::net::TcpListener::bind((host.as_str(), port))
@@ -680,6 +686,47 @@ mod tests {
         assert!(verify_id_token(FIXTURE_TOKEN, "other-app", None, FIXTURE_JWKS).is_err());
         assert!(verify_id_token(FIXTURE_TOKEN, "test-app-key", Some("wrong"), FIXTURE_JWKS).is_err());
         assert!(verify_id_token(FIXTURE_TOKEN, "test-app-key", None, "{}").is_err());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn loopback_two_hop_callback() {
+        use std::io::{Read, Write};
+        let uri = "http://localhost:18765/callback";
+        let server = tokio::spawn(wait_for_sign_in(
+            uri,
+            "STATE123",
+            std::time::Duration::from_secs(15),
+        ));
+        // Give the listener a moment to bind.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+        let hit1 = std::thread::spawn(|| {
+            let mut s = std::net::TcpStream::connect("127.0.0.1:18765").unwrap();
+            s.write_all(b"GET /callback?state=STATE123&granted_permissions=highlights HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut buf = String::new();
+            s.read_to_string(&mut buf).unwrap();
+            buf
+        })
+        .join()
+        .unwrap();
+        assert!(hit1.starts_with("HTTP/1.1 302"), "{hit1}");
+        assert!(hit1.contains("/auth/callback?state=STATE123"), "{hit1}");
+
+        let response2 = std::thread::spawn(|| {
+            let mut s = std::net::TcpStream::connect("127.0.0.1:18765").unwrap();
+            s.write_all(b"GET /callback?code=CODE42&state=STATE123 HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            let mut buf = String::new();
+            s.read_to_string(&mut buf).unwrap();
+            buf
+        })
+        .join()
+        .unwrap();
+        assert!(response2.starts_with("HTTP/1.1 200"), "{response2}");
+
+        let hit = server.await.unwrap().expect("callback completes");
+        assert_eq!(hit.code, "CODE42");
+        assert_eq!(hit.granted_permissions, vec!["highlights".to_owned()]);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
