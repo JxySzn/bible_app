@@ -31,7 +31,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+pub mod auth;
+
+use serde::{Deserialize, Serialize};
 
 pub const BASE_URL: &str = "https://api.youversion.com/v1";
 pub const BIBLE_CSS_URL: &str = "https://cdn.youversion.com/platform/1/bible.css";
@@ -359,6 +361,163 @@ pub struct SearchVersesPage {
 }
 
 // ---------------------------------------------------------------------------
+// User-data wire types (sign-in required; see `auth` module and the
+// Sign-in / Notes / Highlights guides, verified 2026-12-16)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Highlight {
+    pub bible_id: u32,
+    pub passage_id: String,
+    /// Six lowercase hex digits, no `#` (API pattern `^[0-9a-f]{6}$`).
+    pub color: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct HighlightCollection {
+    #[serde(default)]
+    data: Vec<Highlight>,
+    #[serde(default)]
+    next_page_token: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NotePassage {
+    pub bible_id: u32,
+    pub passage_id: String,
+}
+
+/// A signed-in user's note. The server is authoritative once `id` exists.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Note {
+    pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    pub content: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub passage: Option<NotePassage>,
+    #[serde(default)]
+    pub language_tag: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    pub status: String,
+    #[serde(default)]
+    pub created_dt: Option<String>,
+    #[serde(default)]
+    pub updated_dt: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct NotePage {
+    #[serde(default)]
+    data: Vec<Note>,
+    #[serde(default)]
+    next_page_token: Option<String>,
+}
+
+/// Create body. `request_id` is generated once per logical note by the call
+/// store and reused on retry, making creates idempotent server-side.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NoteCreate {
+    pub request_id: String,
+    pub content: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passage: Option<NotePassage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language_tag: Option<String>,
+    #[serde(skip_serializing_if = "is_empty_strings")]
+    pub tags: Vec<String>,
+}
+
+fn is_empty_strings(v: &[String]) -> bool {
+    v.is_empty()
+}
+
+/// Partial update. `Some(None)` clears a nullable field (sent as JSON null);
+/// `None` leaves the field untouched. `content`/`status` cannot be null.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NotePatch {
+    pub title: Option<Option<String>>,
+    pub content: Option<String>,
+    pub status: Option<String>,
+    pub color: Option<Option<String>>,
+    pub passage: Option<Option<NotePassage>>,
+    pub language_tag: Option<Option<String>>,
+    pub tags: Option<Option<Vec<String>>>,
+}
+
+impl NotePatch {
+    fn to_json(&self) -> serde_json::Value {
+        let mut m = serde_json::Map::new();
+        let mut put_opt = |key: &str, v: &Option<Option<serde_json::Value>>| {
+            if let Some(inner) = v {
+                m.insert(key.to_owned(), inner.clone().unwrap_or(serde_json::Value::Null));
+            }
+        };
+        put_opt("title", &self.title.clone().map(|o| o.map(|s| serde_json::Value::String(s))));
+        put_opt("color", &self.color.clone().map(|o| o.map(|s| serde_json::Value::String(s))));
+        put_opt(
+            "language_tag",
+            &self.language_tag.clone().map(|o| o.map(|s| serde_json::Value::String(s))),
+        );
+        put_opt(
+            "passage",
+            &self.passage.clone().map(|o| {
+                o.map(|p| serde_json::to_value(p).unwrap_or(serde_json::Value::Null))
+            }),
+        );
+        put_opt(
+            "tags",
+            &self.tags.clone().map(|o| {
+                o.map(|t| {
+                    serde_json::Value::Array(
+                        t.into_iter().map(serde_json::Value::String).collect(),
+                    )
+                })
+            }),
+        );
+        if let Some(c) = &self.content {
+            m.insert("content".into(), serde_json::Value::String(c.clone()));
+        }
+        if let Some(s) = &self.status {
+            m.insert("status".into(), serde_json::Value::String(s.clone()));
+        }
+        serde_json::Value::Object(m)
+    }
+}
+
+fn valid_highlight_passage(p: &str) -> bool {
+    !p.is_empty()
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+}
+
+fn valid_note_passage(p: &str) -> bool {
+    !p.is_empty()
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+}
+
+/// Six hex digits, normalized to the API's lowercase form.
+fn normalize_color(color: &str) -> Result<String, ApiError> {
+    let c = color.trim().trim_start_matches('#').to_ascii_lowercase();
+    if c.len() == 6 && c.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        Ok(c)
+    } else {
+        Err(ApiError::Validation(format!(
+            "invalid highlight color {color:?} (want 6 hex digits)"
+        )))
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
 
@@ -547,6 +706,472 @@ impl BibleClient {
             did_you_mean: Vec::new(),
             search_instead_for: None,
         }))
+    }
+
+    // -- User sign-in & user data -----------------------------------------
+    //
+    // These calls act on the signed-in user's account, so they are never
+    // cached (not even when the server offers a max-age) — the in-memory
+    // cache in `get_raw` is for Bible content only.
+
+    /// `https://api.youversion.com` derived from `base_url` (which ends in
+    /// `/v1` for content; auth endpoints live at the host root).
+    fn auth_base(&self) -> String {
+        #[cfg(not(target_arch = "wasm32"))]
+        let base = self.base_url.as_str();
+        #[cfg(target_arch = "wasm32")]
+        let base = BASE_URL;
+        base.strip_suffix("/v1").unwrap_or(base).to_owned()
+    }
+
+    fn auth_url(&self, path: &str) -> url::Url {
+        url::Url::parse(&format!("{}{path}", self.auth_base()))
+            .expect("auth_base + path is a valid URL")
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn authed_send(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<Option<String>, ApiError> {
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| ApiError::Network(e.to_string()))?;
+        let status = resp.status().as_u16();
+        match status {
+            204 => Ok(None),
+            429 => {
+                let retry_after = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<u64>().ok());
+                let _ = resp.text().await;
+                Err(ApiError::RateLimited { retry_after })
+            }
+            200..=299 => Ok(Some(
+                resp.text()
+                    .await
+                    .map_err(|e| ApiError::Network(e.to_string()))?,
+            )),
+            _ => {
+                let body = resp.text().await.unwrap_or_default();
+                Err(error_from_response(status, &body, None))
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn bearer(&self, access_token: &str) -> Result<reqwest::RequestBuilder, ApiError> {
+        if access_token.trim().is_empty() {
+            return Err(ApiError::Validation(
+                "missing access token (sign in first)".into(),
+            ));
+        }
+        Ok(self
+            .http
+            .request(reqwest::Method::GET, self.url("/bibles"))
+            .header("X-YVP-App-Key", &self.app_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .header("Accept", "application/json"))
+    }
+
+    /// Exchange an authorization code for tokens (Auth Call 3). Public
+    /// client: PKCE verifier, no client secret.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn exchange_code(
+        &self,
+        code: &str,
+        code_verifier: &str,
+        redirect_uri: &str,
+    ) -> Result<auth::TokenSet, ApiError> {
+        let body: Vec<(&str, &str)> = vec![
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", redirect_uri),
+            ("client_id", self.app_key.as_str()),
+            ("code_verifier", code_verifier),
+        ];
+        let text = self
+            .authed_send(
+                self.http
+                    .post(self.auth_url("/auth/token"))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .form(&body),
+            )
+            .await?
+            .ok_or_else(|| ApiError::Parse("token endpoint returned no body".into()))?;
+        serde_json::from_str(&text).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn exchange_code(
+        &self,
+        _code: &str,
+        _code_verifier: &str,
+        _redirect_uri: &str,
+    ) -> Result<auth::TokenSet, ApiError> {
+        Err(ApiError::UnsupportedPlatform)
+    }
+
+    /// Rotate a (single-use) refresh token for a new token pair. Persist the
+    /// returned pair immediately — see `auth::Session::apply_refresh`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn refresh_tokens(&self, refresh_token: &str) -> Result<auth::TokenSet, ApiError> {
+        if refresh_token.trim().is_empty() {
+            return Err(ApiError::Validation("missing refresh token".into()));
+        }
+        let body: Vec<(&str, &str)> = vec![
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", self.app_key.as_str()),
+        ];
+        let text = self
+            .authed_send(
+                self.http
+                    .post(self.auth_url("/auth/token"))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .form(&body),
+            )
+            .await?
+            .ok_or_else(|| ApiError::Parse("token endpoint returned no body".into()))?;
+        serde_json::from_str(&text).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn refresh_tokens(&self, _refresh_token: &str) -> Result<auth::TokenSet, ApiError> {
+        Err(ApiError::UnsupportedPlatform)
+    }
+
+    /// Fetch the JWKS used to verify ID tokens.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn fetch_jwks(&self) -> Result<String, ApiError> {
+        self.authed_send(
+            self.http
+                .get(self.auth_url("/.well-known/jwks.json"))
+                .header("Accept", "application/json"),
+        )
+        .await?
+        .ok_or_else(|| ApiError::Parse("JWKS endpoint returned no body".into()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn fetch_jwks(&self) -> Result<String, ApiError> {
+        Err(ApiError::UnsupportedPlatform)
+    }
+
+    /// Fetch JWKS then verify an ID token in one step (sign-in path).
+    pub async fn verify_id_token(
+        &self,
+        id_token: &str,
+        expected_nonce: Option<&str>,
+    ) -> Result<auth::UserInfo, ApiError> {
+        let jwks = self.fetch_jwks().await?;
+        auth::verify_id_token(id_token, &self.app_key, expected_nonce, &jwks)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn list_highlights(
+        &self,
+        access_token: &str,
+        bible_id: u32,
+        passage_id: &str,
+    ) -> Result<Vec<Highlight>, ApiError> {
+        if bible_id == 0 {
+            return Err(ApiError::Validation("bible_id must be positive".into()));
+        }
+        if !valid_highlight_passage(passage_id) {
+            return Err(ApiError::Validation(format!(
+                "invalid passage id: {passage_id:?}"
+            )));
+        }
+        let mut url = self.url("/highlights");
+        url.query_pairs_mut()
+            .append_pair("bible_id", &bible_id.to_string())
+            .append_pair("passage_id", passage_id);
+        let req = self.bearer(access_token)?.get(url);
+        match self.authed_send(req).await? {
+            None => Ok(Vec::new()), // 204: no highlights in this passage
+            Some(body) => {
+                let page: HighlightCollection =
+                    serde_json::from_str(&body).map_err(|e| ApiError::Parse(e.to_string()))?;
+                Ok(page.data)
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn list_highlights(
+        &self,
+        _t: &str,
+        _b: u32,
+        _p: &str,
+    ) -> Result<Vec<Highlight>, ApiError> {
+        Err(ApiError::UnsupportedPlatform)
+    }
+
+    /// Create or update a highlight. Verse ranges are accepted server-side.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn upsert_highlight(
+        &self,
+        access_token: &str,
+        bible_id: u32,
+        passage_id: &str,
+        color: &str,
+    ) -> Result<Highlight, ApiError> {
+        if bible_id == 0 {
+            return Err(ApiError::Validation("bible_id must be positive".into()));
+        }
+        if !valid_highlight_passage(passage_id) {
+            return Err(ApiError::Validation(format!(
+                "invalid passage id: {passage_id:?}"
+            )));
+        }
+        let color = normalize_color(color)?;
+        let body = serde_json::json!({
+            "request_id": auth::new_uuid()?,
+            "highlight": {
+                "bible_id": bible_id,
+                "passage_id": passage_id,
+                "color": color,
+            }
+        });
+        let req = self
+            .bearer(access_token)?
+            .post(self.url("/highlights"))
+            .json(&body);
+        let text = self
+            .authed_send(req)
+            .await?
+            .ok_or_else(|| ApiError::Parse("highlight create returned no body".into()))?;
+        serde_json::from_str(&text).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn upsert_highlight(
+        &self,
+        _t: &str,
+        _b: u32,
+        _p: &str,
+        _c: &str,
+    ) -> Result<Highlight, ApiError> {
+        Err(ApiError::UnsupportedPlatform)
+    }
+
+    /// Clear a highlight. One DELETE per verse passage id (range deletes
+    /// are unverified per the official SDK). 404 = already gone = success.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn delete_highlight(
+        &self,
+        access_token: &str,
+        bible_id: u32,
+        passage_id: &str,
+    ) -> Result<(), ApiError> {
+        if bible_id == 0 {
+            return Err(ApiError::Validation("bible_id must be positive".into()));
+        }
+        if !valid_highlight_passage(passage_id) {
+            return Err(ApiError::Validation(format!(
+                "invalid passage id: {passage_id:?}"
+            )));
+        }
+        let mut url = self.url(&format!("/highlights/{}", percent_encode(passage_id)));
+        url.query_pairs_mut().append_pair("bible_id", &bible_id.to_string());
+        let req = self.bearer(access_token)?.delete(url);
+        match self.authed_send(req).await {
+            Ok(_) => Ok(()),
+            Err(ApiError::NotFound(_)) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn delete_highlight(&self, _t: &str, _b: u32, _p: &str) -> Result<(), ApiError> {
+        Err(ApiError::UnsupportedPlatform)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn list_notes_page(
+        &self,
+        access_token: &str,
+        passage_id: Option<&str>,
+        bible_id: Option<u32>,
+        page_token: Option<&str>,
+    ) -> Result<(Vec<Note>, Option<String>), ApiError> {
+        if let Some(p) = passage_id {
+            if !valid_note_passage(p) {
+                return Err(ApiError::Validation(format!("invalid passage id: {p:?}")));
+            }
+        }
+        let mut url = self.url("/notes");
+        if let Some(p) = passage_id {
+            url.query_pairs_mut().append_pair("passage_id", p);
+        }
+        if let Some(b) = bible_id {
+            url.query_pairs_mut().append_pair("bible_id", &b.to_string());
+        }
+        url.query_pairs_mut().append_pair("page_size", "99");
+        if let Some(t) = page_token {
+            url.query_pairs_mut().append_pair("page_token", t);
+        }
+        let req = self.bearer(access_token)?.get(url);
+        match self.authed_send(req).await? {
+            None => Ok((Vec::new(), None)), // 204: no notes match
+            Some(body) => {
+                let page: NotePage =
+                    serde_json::from_str(&body).map_err(|e| ApiError::Parse(e.to_string()))?;
+                Ok((page.data, page.next_page_token.filter(|t| !t.is_empty())))
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn list_notes_page(
+        &self,
+        _t: &str,
+        _p: Option<&str>,
+        _b: Option<u32>,
+        _pt: Option<&str>,
+    ) -> Result<(Vec<Note>, Option<String>), ApiError> {
+        Err(ApiError::UnsupportedPlatform)
+    }
+
+    /// Every matching note, following `next_page_token` (bounded). A page
+    /// may be empty yet carry a continuation token — keep following.
+    pub async fn list_all_notes(
+        &self,
+        access_token: &str,
+        passage_id: Option<&str>,
+        bible_id: Option<u32>,
+    ) -> Result<Vec<Note>, ApiError> {
+        let mut out = Vec::new();
+        let mut token: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let (mut page, next) = self
+                .list_notes_page(access_token, passage_id, bible_id, token.as_deref())
+                .await?;
+            out.append(&mut page);
+            token = next;
+            if token.is_none() {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn create_note(&self, access_token: &str, create: &NoteCreate) -> Result<Note, ApiError> {
+        if create.request_id.trim().is_empty() {
+            return Err(ApiError::Validation(
+                "note create requires a request_id".into(),
+            ));
+        }
+        if !matches!(create.status.as_str(), "private" | "public") {
+            return Err(ApiError::Validation(format!(
+                "invalid note status: {:?}",
+                create.status
+            )));
+        }
+        if let Some(c) = &create.color {
+            normalize_color(c)?;
+        }
+        if let Some(p) = &create.passage {
+            if p.bible_id == 0 || !valid_note_passage(&p.passage_id) {
+                return Err(ApiError::Validation("invalid note passage".into()));
+            }
+        }
+        let req = self
+            .bearer(access_token)?
+            .post(self.url("/notes"))
+            .json(create);
+        let text = self
+            .authed_send(req)
+            .await?
+            .ok_or_else(|| ApiError::Parse("note create returned no body".into()))?;
+        serde_json::from_str(&text).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn create_note(&self, _t: &str, _c: &NoteCreate) -> Result<Note, ApiError> {
+        Err(ApiError::UnsupportedPlatform)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn get_note(&self, access_token: &str, note_id: &str) -> Result<Note, ApiError> {
+        if note_id.trim().is_empty() {
+            return Err(ApiError::Validation("note id is empty".into()));
+        }
+        let req = self
+            .bearer(access_token)?
+            .get(self.url(&format!("/notes/{}", percent_encode(note_id))));
+        let text = self
+            .authed_send(req)
+            .await?
+            .ok_or_else(|| ApiError::NotFound(format!("note {note_id} not found")))?;
+        serde_json::from_str(&text).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn get_note(&self, _t: &str, _id: &str) -> Result<Note, ApiError> {
+        Err(ApiError::UnsupportedPlatform)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn update_note(
+        &self,
+        access_token: &str,
+        note_id: &str,
+        patch: &NotePatch,
+    ) -> Result<Note, ApiError> {
+        if note_id.trim().is_empty() {
+            return Err(ApiError::Validation("note id is empty".into()));
+        }
+        let body = patch.to_json();
+        if body.as_object().map(|m| m.is_empty()).unwrap_or(true) {
+            return Err(ApiError::Validation(
+                "note patch must change at least one field".into(),
+            ));
+        }
+        let req = self
+            .bearer(access_token)?
+            .patch(self.url(&format!("/notes/{}", percent_encode(note_id))))
+            .json(&body);
+        let text = self
+            .authed_send(req)
+            .await?
+            .ok_or_else(|| ApiError::Parse("note update returned no body".into()))?;
+        serde_json::from_str(&text).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn update_note(
+        &self,
+        _t: &str,
+        _id: &str,
+        _p: &NotePatch,
+    ) -> Result<Note, ApiError> {
+        Err(ApiError::UnsupportedPlatform)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn delete_note(&self, access_token: &str, note_id: &str) -> Result<(), ApiError> {
+        if note_id.trim().is_empty() {
+            return Err(ApiError::Validation("note id is empty".into()));
+        }
+        let req = self
+            .bearer(access_token)?
+            .delete(self.url(&format!("/notes/{}", percent_encode(note_id))));
+        match self.authed_send(req).await {
+            Ok(_) => Ok(()),
+            Err(ApiError::NotFound(_)) => Ok(()), // already gone = goal state
+            Err(e) => Err(e),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub async fn delete_note(&self, _t: &str, _id: &str) -> Result<(), ApiError> {
+        Err(ApiError::UnsupportedPlatform)
     }
 
     fn url(&self, path: &str) -> url::Url {

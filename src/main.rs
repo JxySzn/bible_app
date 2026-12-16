@@ -5,6 +5,9 @@ mod search_panel;
 mod shell;
 
 use dioxus::prelude::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 use screens::{home::Home, reader::Reader, search::SearchResults};
 
 const HOME_CSS: Asset = asset!("/assets/css/site.css");
@@ -78,7 +81,10 @@ fn App() -> Element {
         Some("reader") => Screen::Reader,
         _ => Screen::Home,
     });
-    let mut dark = use_signal(|| option_env!("BIBLE_DARK").is_some());
+    let mut dark = use_signal(initial_dark);
+    // Harness-forced themes (BIBLE_DARK build or ?dark=1) apply to the
+    // session only and must never overwrite the saved appearance.
+    let mut theme_harness = use_signal(|| option_env!("BIBLE_DARK").is_some());
     // The pixel harness compares against the captured NIV chapter; real users
     // always get the bundled WEB text unless this is explicitly requested.
     let mut fixture = use_signal(|| option_env!("BIBLE_FIXTURE").is_some());
@@ -204,6 +210,7 @@ fn App() -> Element {
                 .await
                 .unwrap_or_default();
             if query.contains("dark=1") {
+                theme_harness.set(true);
                 dark.set(true);
             }
             if query.contains("screen=reader") {
@@ -240,6 +247,15 @@ fn App() -> Element {
             "document.documentElement.classList.toggle('dark', {is_dark}); \
              document.documentElement.dataset.mode = '{value}';"
         ));
+    });
+
+    // Persist the appearance choice so it survives restarts. Harness-forced
+    // themes stay session-only (see `theme_harness` above).
+    use_effect(move || {
+        let is_dark = *dark.read();
+        if !*theme_harness.read() {
+            persist_dark(is_dark);
+        }
     });
 
     // The rail's collapsed layout is driven by `html[data-rail-collapsed]` in
@@ -330,4 +346,159 @@ fn query_param(query: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+// ---------------------------------------------------------------------------
+// Appearance persistence
+//
+// The chosen theme ("dark"/"light") is stored in the user config dir
+// (`$XDG_CONFIG_HOME/bible-app/appearance`, else
+// `~/.config/bible-app/appearance`) — the same resolution the YouVersion
+// App Key lookup uses in `bible-api`. Desktop only: the web build is the
+// screenshot harness, so persistence there is a no-op. Synchronous file
+// access keeps the first frame in the saved theme (no flash of light).
+// ---------------------------------------------------------------------------
+
+/// Startup theme: harness build flag wins, then the saved value, then light.
+fn resolve_initial_dark(build_time_dark: bool, saved: Option<bool>) -> bool {
+    if build_time_dark {
+        return true;
+    }
+    saved.unwrap_or(false)
+}
+
+fn initial_dark() -> bool {
+    let build_time_dark = option_env!("BIBLE_DARK").is_some();
+    #[cfg(target_arch = "wasm32")]
+    let saved = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    let saved = load_saved_dark();
+    resolve_initial_dark(build_time_dark, saved)
+}
+
+/// Best-effort save; failures (unwritable config dir, no HOME) are ignored.
+fn persist_dark(is_dark: bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(path) = appearance_file() {
+            let _ = save_dark_to(&path, is_dark);
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = is_dark;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn appearance_file() -> Option<PathBuf> {
+    appearance_file_in(
+        std::env::var("XDG_CONFIG_HOME").ok().as_deref(),
+        std::env::var("HOME").ok().as_deref(),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn appearance_file_in(xdg_config_home: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+    if let Some(xdg) = xdg_config_home.filter(|v| !v.trim().is_empty()) {
+        return Some(PathBuf::from(xdg).join("bible-app").join("appearance"));
+    }
+    let home = home.filter(|v| !v.trim().is_empty())?;
+    Some(
+        PathBuf::from(home)
+            .join(".config")
+            .join("bible-app")
+            .join("appearance"),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_saved_dark(text: &str) -> Option<bool> {
+    match text.trim() {
+        "dark" => Some(true),
+        "light" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_saved_dark() -> Option<bool> {
+    load_dark_from(&appearance_file()?)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_dark_from(path: &std::path::Path) -> Option<bool> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| parse_saved_dark(&text))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn save_dark_to(path: &std::path::Path, is_dark: bool) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // Write-then-rename so a crash mid-write never truncates the old value.
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, if is_dark { "dark\n" } else { "light\n" })?;
+    std::fs::rename(&tmp, path)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_saved_dark_values() {
+        assert_eq!(parse_saved_dark("dark\n"), Some(true));
+        assert_eq!(parse_saved_dark(" light "), Some(false));
+        assert_eq!(parse_saved_dark(""), None);
+        assert_eq!(parse_saved_dark("system"), None);
+        assert_eq!(parse_saved_dark("garbage"), None);
+    }
+
+    #[test]
+    fn initial_dark_precedence() {
+        // Harness build flag beats everything; saved value next; light last.
+        assert_eq!(resolve_initial_dark(true, Some(false)), true);
+        assert_eq!(resolve_initial_dark(true, None), true);
+        assert_eq!(resolve_initial_dark(false, Some(true)), true);
+        assert_eq!(resolve_initial_dark(false, Some(false)), false);
+        assert_eq!(resolve_initial_dark(false, None), false);
+    }
+
+    #[test]
+    fn appearance_file_resolution() {
+        assert_eq!(
+            appearance_file_in(Some("/xdg"), Some("/home/u")),
+            Some(PathBuf::from("/xdg/bible-app/appearance"))
+        );
+        assert_eq!(
+            appearance_file_in(Some("  "), Some("/home/u")),
+            Some(PathBuf::from("/home/u/.config/bible-app/appearance"))
+        );
+        assert_eq!(
+            appearance_file_in(None, Some("/home/u")),
+            Some(PathBuf::from("/home/u/.config/bible-app/appearance"))
+        );
+        assert_eq!(appearance_file_in(None, None), None);
+        assert_eq!(appearance_file_in(None, Some("")), None);
+    }
+
+    #[test]
+    fn save_load_round_trip() {
+        let dir = std::env::temp_dir().join(format!(
+            "bible-app-appearance-test-{}",
+            std::process::id()
+        ));
+        let path = dir.join("bible-app").join("appearance");
+
+        assert_eq!(load_dark_from(&path), None);
+        save_dark_to(&path, true).unwrap();
+        assert_eq!(load_dark_from(&path), Some(true));
+        save_dark_to(&path, false).unwrap();
+        assert_eq!(load_dark_from(&path), Some(false));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
