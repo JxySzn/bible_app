@@ -763,7 +763,12 @@ impl BibleClient {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn bearer(&self, access_token: &str) -> Result<reqwest::RequestBuilder, ApiError> {
+    fn bearer_req(
+        &self,
+        method: reqwest::Method,
+        url: url::Url,
+        access_token: &str,
+    ) -> Result<reqwest::RequestBuilder, ApiError> {
         if access_token.trim().is_empty() {
             return Err(ApiError::Validation(
                 "missing access token (sign in first)".into(),
@@ -771,7 +776,7 @@ impl BibleClient {
         }
         Ok(self
             .http
-            .request(reqwest::Method::GET, self.url("/bibles"))
+            .request(method, url)
             .header("X-YVP-App-Key", &self.app_key)
             .header("Authorization", format!("Bearer {access_token}"))
             .header("Accept", "application/json"))
@@ -890,7 +895,7 @@ impl BibleClient {
         url.query_pairs_mut()
             .append_pair("bible_id", &bible_id.to_string())
             .append_pair("passage_id", passage_id);
-        let req = self.bearer(access_token)?.get(url);
+        let req = self.bearer_req(reqwest::Method::GET, url, access_token)?;
         match self.authed_send(req).await? {
             None => Ok(Vec::new()), // 204: no highlights in this passage
             Some(body) => {
@@ -938,8 +943,7 @@ impl BibleClient {
             }
         });
         let req = self
-            .bearer(access_token)?
-            .post(self.url("/highlights"))
+            .bearer_req(reqwest::Method::POST, self.url("/highlights"), access_token)?
             .json(&body);
         let text = self
             .authed_send(req)
@@ -978,7 +982,7 @@ impl BibleClient {
         }
         let mut url = self.url(&format!("/highlights/{}", percent_encode(passage_id)));
         url.query_pairs_mut().append_pair("bible_id", &bible_id.to_string());
-        let req = self.bearer(access_token)?.delete(url);
+        let req = self.bearer_req(reqwest::Method::DELETE, url, access_token)?;
         match self.authed_send(req).await {
             Ok(_) => Ok(()),
             Err(ApiError::NotFound(_)) => Ok(()),
@@ -1015,7 +1019,7 @@ impl BibleClient {
         if let Some(t) = page_token {
             url.query_pairs_mut().append_pair("page_token", t);
         }
-        let req = self.bearer(access_token)?.get(url);
+        let req = self.bearer_req(reqwest::Method::GET, url, access_token)?;
         match self.authed_send(req).await? {
             None => Ok((Vec::new(), None)), // 204: no notes match
             Some(body) => {
@@ -1082,8 +1086,7 @@ impl BibleClient {
             }
         }
         let req = self
-            .bearer(access_token)?
-            .post(self.url("/notes"))
+            .bearer_req(reqwest::Method::POST, self.url("/notes"), access_token)?
             .json(create);
         let text = self
             .authed_send(req)
@@ -1102,9 +1105,11 @@ impl BibleClient {
         if note_id.trim().is_empty() {
             return Err(ApiError::Validation("note id is empty".into()));
         }
-        let req = self
-            .bearer(access_token)?
-            .get(self.url(&format!("/notes/{}", percent_encode(note_id))));
+        let req = self.bearer_req(
+            reqwest::Method::GET,
+            self.url(&format!("/notes/{}", percent_encode(note_id))),
+            access_token,
+        )?;
         let text = self
             .authed_send(req)
             .await?
@@ -1134,8 +1139,11 @@ impl BibleClient {
             ));
         }
         let req = self
-            .bearer(access_token)?
-            .patch(self.url(&format!("/notes/{}", percent_encode(note_id))))
+            .bearer_req(
+                reqwest::Method::PATCH,
+                self.url(&format!("/notes/{}", percent_encode(note_id))),
+                access_token,
+            )?
             .json(&body);
         let text = self
             .authed_send(req)
@@ -1159,9 +1167,11 @@ impl BibleClient {
         if note_id.trim().is_empty() {
             return Err(ApiError::Validation("note id is empty".into()));
         }
-        let req = self
-            .bearer(access_token)?
-            .delete(self.url(&format!("/notes/{}", percent_encode(note_id))));
+        let req = self.bearer_req(
+            reqwest::Method::DELETE,
+            self.url(&format!("/notes/{}", percent_encode(note_id))),
+            access_token,
+        )?;
         match self.authed_send(req).await {
             Ok(_) => Ok(()),
             Err(ApiError::NotFound(_)) => Ok(()), // already gone = goal state

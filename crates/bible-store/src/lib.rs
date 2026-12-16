@@ -12,6 +12,9 @@ use bible_core::{Block, Chapter, Translation, Verse};
 pub mod canonical;
 pub use canonical::{adjacent, chapter_count, resolve_name, CanonicalBook, Testament, CANON};
 
+pub mod user_data;
+pub use user_data::UserStore;
+
 /// A book in a translation, in canonical order (as far as USFM ids allow).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BookInfo {
