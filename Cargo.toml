@@ -6,6 +6,7 @@ description = "Pixel-faithful Bible desktop app"
 
 [dependencies]
 dioxus = { version = "0.7.10", features = ["router"] }
+bible-api = { path = "crates/bible-api" }
 bible-core = { path = "crates/bible-core" }
 bible-store = { path = "crates/bible-store" }
 
@@ -15,7 +16,7 @@ desktop = ["dioxus/desktop"]
 web = ["dioxus/web"]
 
 [workspace]
-members = ["crates/bible-core", "crates/bible-store"]
+members = ["crates/bible-api", "crates/bible-core", "crates/bible-store"]
 resolver = "2"
 
 [profile.dev]

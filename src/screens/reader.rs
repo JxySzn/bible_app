@@ -66,6 +66,8 @@ fn js_string(value: &str) -> String {
 pub fn Reader(
     screen: Signal<Screen>,
     fixture: Signal<bool>,
+    yv_version: Signal<Option<u32>>,
+    yv_label: Signal<String>,
     book: Signal<String>,
     number: Signal<u16>,
     books_open: Signal<bool>,
@@ -88,6 +90,40 @@ pub fn Reader(
                 selected.set(Some((parts[0].clone(), parts[1].clone())));
             }
         }
+    });
+
+    // YouVersion Platform chapter (live mode only). Fixture frames and the
+    // offline WEB selection short-circuit to `Ok(None)` without any network
+    // activity, keeping screenshot verification hermetic. Verse-tap and the
+    // `cat7xG_*` settings transforms apply to the offline markup only; the
+    // API HTML is rendered in its documented container instead.
+    let mut yv_chapter = use_resource::<Result<Option<bible_api::YvChapter>, String>, _>(move || async move {
+        if *fixture.read() {
+            return Ok(None);
+        }
+        let Some(version_id) = *yv_version.read() else {
+            return Ok(None);
+        };
+        let current_book = book.read().clone();
+        let current_number = *number.read();
+        let Some(client) = bible_api::shared_client() else {
+            return Err("No YouVersion App Key configured (set YVP_APP_KEY or ~/.config/bible-app/youversion-app-key).".to_string());
+        };
+        let passage = client
+            .get_chapter_html(version_id, &current_book, current_number)
+            .await
+            .map_err(|e| e.to_string())?;
+        let attribution = client
+            .get_bible(version_id)
+            .await
+            .ok()
+            .and_then(|m| m.attribution())
+            .unwrap_or_default();
+        Ok(Some(bible_api::YvChapter {
+            html: bible_api::wrap_passage_html(&passage.content),
+            reference: passage.reference,
+            attribution,
+        }))
     });
 
     // Reader display settings are applied through inline style/JS so the
@@ -150,7 +186,34 @@ pub fn Reader(
         format!("{title} {current_number}:{label}")
     }).unwrap_or_default();
 
+    // Platform snapshot, cloned out before rsx! so the markup block only
+    // deals in owned values. `use_yv` is false for every fixture frame.
+    let use_yv = !use_fixture && yv_version.read().is_some();
+    let yv_snapshot: Option<Result<Option<bible_api::YvChapter>, String>> = match &*yv_chapter.read_unchecked() {
+        Some(v) => Some(v.clone()),
+        None => None,
+    };
+    let _ = &mut yv_chapter;
+    let (yv_html, yv_attribution, yv_error, yv_loading) = match &yv_snapshot {
+        Some(Ok(Some(ch))) => (Some(ch.html.clone()), ch.attribution.clone(), None, false),
+        Some(Ok(None)) => (None, String::new(), None, true),
+        Some(Err(e)) => (None, String::new(), Some(e.clone()), false),
+        None => (None, String::new(), None, true),
+    };
+    let yv_fonts_href = if use_yv {
+        bible_api::app_key().map(|k| bible_api::fonts_stylesheet_url(&k))
+    } else {
+        None
+    };
+    let toolbar_label = yv_label.read().clone();
+
     rsx! {
+        if use_yv {
+            link { rel: "stylesheet", href: bible_api::BIBLE_CSS_URL }
+            if let Some(href) = yv_fonts_href.clone() {
+                link { rel: "stylesheet", href }
+            }
+        }
         if !use_fixture {
             div { class: "relative px-6 md:px-10",
                 div { class: "mx-auto w-full max-w-[600px] pt-4",
@@ -164,7 +227,7 @@ pub fn Reader(
                             span { dangerous_inner_html: icons::CARET }
                         }
                         div { class: "flex shrink-0 items-start gap-2 ms-auto",
-                            button { class: VERSION_BTN, r#type: "button", "WEB" }
+                            button { class: VERSION_BTN, r#type: "button", "{toolbar_label}" }
                             button {
                                 class: ICON_BTN, r#type: "button",
                                 aria_label: "Settings",
@@ -249,7 +312,40 @@ pub fn Reader(
                                         h1 { class: "font-bold text-31 md:text-39 leading-[1.15] tracking-[-0.004em]",
                                             "{title} {current_number}"
                                         }
-                                        div { dangerous_inner_html: html }
+                                        if use_yv {
+                                            if yv_loading {
+                                                p { class: "text-tertiary", "Loading {title} {current_number}…" }
+                                            }
+                                            if let Some(err) = yv_error.clone() {
+                                                div { role: "alert",
+                                                    p { class: "text-primary", "{err}" }
+                                                    p { class: "mbs-2 text-13 text-tertiary",
+                                                        "Check your connection and App Key, or switch back to the offline WEB."
+                                                    }
+                                                    button {
+                                                        class: VERSION_BTN, r#type: "button",
+                                                        onclick: move |_| {
+                                                            yv_version.set(None);
+                                                            yv_label.set("WEB".to_string());
+                                                        },
+                                                        "Use offline WEB"
+                                                    }
+                                                }
+                                            }
+                                            if let Some(passage_html) = yv_html.clone() {
+                                                div {
+                                                    "data-yv-sdk": "",
+                                                    "data-slot": "yv-bible-renderer",
+                                                    style: format!("--yv-reader-font-size:{}px", *font_size.read()),
+                                                    dangerous_inner_html: passage_html,
+                                                }
+                                                if !yv_attribution.is_empty() {
+                                                    p { class: "mbs-4 text-12 text-tertiary", "{yv_attribution}" }
+                                                }
+                                            }
+                                        } else {
+                                            div { dangerous_inner_html: html }
+                                        }
                                     }
                                 }
                             }

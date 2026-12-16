@@ -27,6 +27,9 @@ pub fn Shell(
     screen: Signal<Screen>,
     dark: Signal<bool>,
     fixture: Signal<bool>,
+    yv_version: Signal<Option<u32>>,
+    yv_label: Signal<String>,
+    yv_key_ready: Signal<bool>,
     book: Signal<String>,
     number: Signal<u16>,
     books_open: Signal<bool>,
@@ -52,7 +55,7 @@ pub fn Shell(
             Rail { screen, rail_collapsed }
             div { class: "group/shell flex min-w-0 flex-col pbe-[calc(var(--tabbar-h)+var(--audio-bar-h))]",
                 TopBar {
-                    screen, fixture, book, number, books_open, search, results_query, dark,
+                    screen, fixture, yv_label, book, number, books_open, search, results_query, dark,
                     account_open, account_closing, version_open, version_closing, version_query,
                     more_open, more_closing, audio_open, companion_open, focus_mode,
                     reader_settings_open, shortcuts_open,
@@ -62,7 +65,7 @@ pub fn Shell(
                 }
                 if *screen.read() == Screen::Reader {
                     if *version_open.read() || *version_closing.read() {
-                        VersionPanel { version_open, version_closing, version_query }
+                        VersionPanel { version_open, version_closing, version_query, fixture, yv_version, yv_label, yv_key_ready }
                     }
                     if *more_open.read() || *more_closing.read() {
                         MoreMenu {
@@ -204,6 +207,7 @@ fn close_panel(mut open: Signal<bool>, mut closing: Signal<bool>) {
 fn TopBar(
     screen: Signal<Screen>,
     fixture: Signal<bool>,
+    yv_label: Signal<String>,
     book: Signal<String>,
     number: Signal<u16>,
     books_open: Signal<bool>,
@@ -249,6 +253,15 @@ fn TopBar(
         "yv-account-panel"
     };
     let account_expanded = if *account_open.read() { "true" } else { "false" };
+
+    // Fixture frames show the captured "NIV" label; live frames show the
+    // currently selected translation ("WEB" offline, else the Platform
+    // abbreviation stored in `yv_label`).
+    let version_label = if *fixture.read() {
+        "NIV".to_string()
+    } else {
+        yv_label.read().clone()
+    };
 
     // Live reader: the idle search field holds the current reference. Fixture
     // shots must stay byte-identical to the captured (empty) field.
@@ -325,7 +338,7 @@ fn TopBar(
                                     if *version_open.read() { close_panel(version_open, version_closing); }
                                     else { version_closing.set(false); version_open.set(true); }
                                 },
-                                div { "NIV" }
+                                div { "{version_label}" }
                             }
                         }
                         button {
@@ -488,6 +501,10 @@ fn VersionPanel(
     version_open: Signal<bool>,
     version_closing: Signal<bool>,
     version_query: Signal<String>,
+    fixture: Signal<bool>,
+    yv_version: Signal<Option<u32>>,
+    yv_label: Signal<String>,
+    yv_key_ready: Signal<bool>,
 ) -> Element {
     let closing = *version_closing.read();
     let class = if closing {
@@ -496,6 +513,49 @@ fn VersionPanel(
         format!("{POPOVER} yv-panel-in fixed end-6 top-[60px] w-[90vw] max-h-[70vh] md:w-container-sm")
     };
     let query = version_query.read().clone();
+    let is_fixture = *fixture.read();
+
+    // Fixture frames render the captured static list and never touch the
+    // network, so pixel verification stays byte-identical. Live frames list
+    // exactly the versions this App Key is licensed for.
+    let mut live_versions = use_resource::<Result<Vec<bible_api::BibleMeta>, String>, _>(move || async move {
+        if *fixture.read() {
+            return Ok(Vec::new());
+        }
+        if !*yv_key_ready.read() {
+            return Err("No YouVersion App Key configured.".to_string());
+        }
+        let Some(client) = bible_api::shared_client() else {
+            return Err("No YouVersion App Key configured.".to_string());
+        };
+        client.list_bibles("en").await.map_err(|e| e.to_string())
+    });
+    let live_snapshot: Option<Result<Vec<bible_api::BibleMeta>, String>> =
+        match &*live_versions.read_unchecked() {
+            Some(v) => Some(v.clone()),
+            None => None,
+        };
+    let versions_loading = live_snapshot.is_none() && !is_fixture;
+    let versions_error: Option<String> = match &live_snapshot {
+        Some(Err(e)) if !is_fixture => Some(e.clone()),
+        _ => None,
+    };
+    let live_filtered: Vec<bible_api::BibleMeta> = match &live_snapshot {
+        Some(Ok(list)) => list
+            .iter()
+            .filter(|m| {
+                query.is_empty()
+                    || m.abbreviation.to_lowercase().contains(&query.to_lowercase())
+                    || m.title.to_lowercase().contains(&query.to_lowercase())
+            })
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let selected_version = *yv_version.read();
+    let _ = &mut live_versions;
+
+    // Captured list, fixture frames only (unchanged from the live-site DOM).
     let versions = [
         ("NIV", "New International Version"),
         ("WEB", "World English Bible"),
@@ -537,7 +597,7 @@ fn VersionPanel(
                     r#type: "text",
                     autofocus: true,
                     placeholder: "Filter Versions...",
-                    value: query,
+                    value: query.clone(),
                     oninput: move |e| version_query.set(e.value()),
                 }
             }
@@ -551,14 +611,77 @@ fn VersionPanel(
                 }
                 hr { class: "text-grayscale-gray-10 dark:text-grayscale-gray-40" }
                 ul {
-                    for (abbr, name) in filtered {
+                    if is_fixture {
+                        for (abbr, name) in filtered {
+                            li {
+                                button {
+                                    class: "flex w-full hover:bg-blue-10 dark:hover:bg-gray-40 hover:text-expressive-blue-30 dark:hover:text-primary text-primary items-center justify-between mx-0.5 p-4 text-start",
+                                    r#type: "button",
+                                    onclick: move |_| close_panel(version_open, version_closing),
+                                    span { "{name}" }
+                                    span { class: "text-12 font-bold text-tertiary", "{abbr}" }
+                                }
+                            }
+                        }
+                    } else {
                         li {
                             button {
                                 class: "flex w-full hover:bg-blue-10 dark:hover:bg-gray-40 hover:text-expressive-blue-30 dark:hover:text-primary text-primary items-center justify-between mx-0.5 p-4 text-start",
                                 r#type: "button",
-                                onclick: move |_| close_panel(version_open, version_closing),
-                                span { "{name}" }
-                                span { class: "text-12 font-bold text-tertiary", "{abbr}" }
+                                onclick: move |_| {
+                                    yv_version.set(None);
+                                    yv_label.set("WEB".to_string());
+                                    close_panel(version_open, version_closing);
+                                },
+                                span { "World English Bible (offline)" }
+                                span { class: "text-12 font-bold text-tertiary",
+                                    if selected_version.is_none() { "WEB ✓" } else { "WEB" }
+                                }
+                            }
+                        }
+                        if versions_loading {
+                            li {
+                                p { class: "px-4 py-2 text-13 text-tertiary", "Loading versions…" }
+                            }
+                        }
+                        if let Some(err) = versions_error.clone() {
+                            li {
+                                div { class: "px-4 py-2",
+                                    p { class: "text-13 text-primary", "{err}" }
+                                    p { class: "text-13 text-tertiary",
+                                        "Register at platform.youversion.com, then set YVP_APP_KEY or ~/.config/bible-app/youversion-app-key and reopen this panel."
+                                    }
+                                }
+                            }
+                        }
+                        for meta in live_filtered.iter() {
+                            {
+                                let meta_id = meta.id;
+                                let name = if meta.title.trim().is_empty() {
+                                    meta.localized_title.clone().unwrap_or_else(|| meta.abbreviation.clone())
+                                } else {
+                                    meta.title.clone()
+                                };
+                                let abbr = meta.display_abbreviation().to_string();
+                                let label = if abbr.is_empty() { name.clone() } else { abbr.clone() };
+                                let is_current = selected_version == Some(meta_id);
+                                rsx! {
+                                    li {
+                                        button {
+                                            class: "flex w-full hover:bg-blue-10 dark:hover:bg-gray-40 hover:text-expressive-blue-30 dark:hover:text-primary text-primary items-center justify-between mx-0.5 p-4 text-start",
+                                            r#type: "button",
+                                            onclick: move |_| {
+                                                yv_version.set(Some(meta_id));
+                                                yv_label.set(label.clone());
+                                                close_panel(version_open, version_closing);
+                                            },
+                                            span { "{name}" }
+                                            span { class: "text-12 font-bold text-tertiary",
+                                                if is_current { "{abbr} ✓" } else { "{abbr}" }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -83,6 +83,15 @@ fn App() -> Element {
     // always get the bundled WEB text unless this is explicitly requested.
     let mut fixture = use_signal(|| option_env!("BIBLE_FIXTURE").is_some());
 
+    // YouVersion Platform (Bible.com API) selection. `None` is the bundled
+    // offline WEB translation (the default, and what the fixture harness
+    // always uses). `Some(id)` is a numeric Platform bible id discovered via
+    // `bible_api::BibleClient::list_bibles` — never hardcoded, because each
+    // App Key is only licensed for a subset of versions.
+    let yv_version = use_signal(|| None::<u32>);
+    let yv_label = use_signal(|| "WEB".to_string());
+    let yv_key_ready = use_signal(|| bible_api::has_app_key());
+
     // Navigation state lives here so the picker, search suggestions and
     // results page can all set it without a cross-screen effect hop.
     let mut book = use_signal(|| "GEN".to_owned());
@@ -274,6 +283,9 @@ fn App() -> Element {
                     screen,
                     dark,
                     fixture,
+                    yv_version,
+                    yv_label,
+                    yv_key_ready,
                     book,
                     number,
                     books_open,
@@ -295,10 +307,10 @@ fn App() -> Element {
                     match *screen.read() {
                         Screen::Home => rsx! { Home { screen } },
                         Screen::Reader => rsx! {
-                            Reader { screen, fixture, book, number, books_open, reader_settings_open }
+                            Reader { screen, fixture, yv_version, yv_label, book, number, books_open, reader_settings_open }
                         },
                         Screen::SearchResults => rsx! {
-                            SearchResults { results_query, screen, book, number, fixture }
+                            SearchResults { results_query, screen, book, number, fixture, yv_version, yv_label }
                         },
                     }
                 }
