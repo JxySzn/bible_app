@@ -133,7 +133,8 @@ it is dev-only and is not shipped as app content.
 - [x] Dioxus shell, home and reader scaffolded
 - [x] App screenshots diffed to ≤0.05 % against references
 - [x] SQLite wired into the reader (desktop); the web bundle is harness-only
-- [x] Interactions: verse sheet, reader settings, canonical book picker, search suggestions and full results page (live DOM observed via CDP; Note/Compare/Share are placeholders)
+- [x] Interactions: verse sheet, reader settings, canonical book picker, search suggestions and full results page (live DOM observed via CDP; Compare/Share are placeholders)
 - [x] All `href="#"` controls are prevented from navigating; Escape and click-outside dismiss overlays
 - [x] Packaging: icon, `.desktop`, PKGBUILD (AUR publication still needs a tag + real checksum)
 - [x] Optional YouVersion Platform (Bible.com) API source: licensed-version discovery, chapter HTML + attribution, reference search; offline WEB stays the default and fixture frames stay hermetic (live reading needs your own App Key — see "YouVersion Platform API" above)
+- [x] YouVersion account sign-in (OAuth2+PKCE, loopback callback) with highlights + notes sync; bookmarks/plans/reading-progress stay local-only because the Platform API does not support them (needs a registered Platform app with callback `http://localhost:8765/callback` — see `reference/EVIDENCE.md`)

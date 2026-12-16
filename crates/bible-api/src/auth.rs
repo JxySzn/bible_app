@@ -689,7 +689,7 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn loopback_two_hop_callback() {
         use std::io::{Read, Write};
         let uri = "http://localhost:18765/callback";
