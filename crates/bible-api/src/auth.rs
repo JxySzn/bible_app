@@ -376,6 +376,24 @@ pub fn verify_id_token(
     expected_nonce: Option<&str>,
     jwks_json: &str,
 ) -> Result<UserInfo, ApiError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (id_token, app_key, expected_nonce, jwks_json);
+        Err(ApiError::UnsupportedPlatform)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        verify_id_token_inner(id_token, app_key, expected_nonce, jwks_json)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn verify_id_token_inner(
+    id_token: &str,
+    app_key: &str,
+    expected_nonce: Option<&str>,
+    jwks_json: &str,
+) -> Result<UserInfo, ApiError> {
     use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 
     let header = decode_header(id_token)

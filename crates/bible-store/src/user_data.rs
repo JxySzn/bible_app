@@ -482,6 +482,7 @@ impl UserStore {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn row_to_note(r: &rusqlite::Row<'_>) -> rusqlite::Result<LocalNote> {
         let tags_raw: String = r.get(9)?;
         Ok(LocalNote {
@@ -507,6 +508,7 @@ impl UserStore {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     const NOTE_COLS: &str = "local_id, server_id, request_id, title, content, color, \
         bible_id, passage_id, language_tag, tags, status, created_at, updated_at, dirty, deleted";
 

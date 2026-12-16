@@ -8,12 +8,13 @@ description = "YouVersion Platform (Bible.com) REST client with Cache-Control-co
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+# PKCE/random helpers in auth.rs; pure Rust, so they also build for wasm.
+sha2 = "0.10"
+base64 = "0.22"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # User sign-in (OAuth2 PKCE) + user-data sync: see src/auth.rs.
-sha2 = "0.10"
-base64 = "0.22"
 jsonwebtoken = { version = "9" }
 tokio = { version = "1", features = ["net", "io-util", "time", "rt"] }
 
