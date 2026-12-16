@@ -33,3 +33,9 @@ diff ref candidate:
 # Run the desktop app.
 run:
     dx serve --platform desktop
+
+# Build release and update the locally installed app
+# (~/.local/share/bible-app, launcher ~/.local/bin/bible-app).
+# See AGENTS.md: run this after any shipped-app change.
+update-local:
+    ./scripts/install-local.sh

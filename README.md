@@ -58,6 +58,25 @@ dx build --platform web      # used by the screenshot harness
 
 Build-time hooks for the harness: `BIBLE_SCREEN=reader` and `BIBLE_DARK=1`.
 
+### Updating the locally installed app
+
+This PC runs a user-local install (binary + `assets/` in
+`~/.local/share/bible-app/`, launcher symlink `~/.local/bin/bible-app`, user
+`.desktop` entry and icon) — not the AUR package in `packaging/PKGBUILD`.
+After any shipped-app change, refresh it with:
+
+```sh
+cargo test --workspace
+./scripts/install-local.sh    # or: just update-local
+```
+
+The script runs `dx build --platform desktop --release`, backs up the
+previous binary/assets to `~/.local/share/bible-app/.backup-<timestamp>/`,
+atomically swaps in the new build, and refreshes the symlink, desktop
+entry, and icon. WebKit app data (`storage/`, `mediakeys/`) next to the
+binary is never touched. `AGENTS.md` records this as a standing rule for
+agents working in the repo.
+
 Runtime hooks (web harness only): `?screen=reader&fixture=1`, `?picker=1`,
 `?search=love`, `?results=love`, `?dark=1`. These drive the book picker, the
 search suggestion panel and the full search-results screen for screenshots.
