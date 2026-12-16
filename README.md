@@ -1,8 +1,10 @@
 # Bible desktop (unofficial)
 
 A Dioxus desktop app with a pixel-verified recreation of the bible.com shell,
-landing screen and chapter reader. Content is bundled public-domain scripture,
-so the app works offline and does not touch bible.com at runtime.
+landing screen and chapter reader. By default it reads bundled public-domain
+scripture and works fully offline; an opt-in YouVersion Platform (Bible.com)
+API source adds licensed online versions when you supply your own App Key
+(see "YouVersion Platform API" below).
 
 ## Why it can be pixel-perfect
 
@@ -24,6 +26,7 @@ slightly; everything else is exact.
 assets/                      vendored CSS, fonts, images (shared by refs and app)
 crates/bible-core/           Translation / Chapter / Block / Verse
 crates/bible-store/          SQLite access + pre-rendered chapter markup
+crates/bible-api/            YouVersion Platform REST client (optional, Cache-Control TTL cache)
 data/bibles.sqlite           WEB (public domain), generated from ebible.org USFM
 reference/fixtures/          localized, script-free snapshots of bible.com
 reference/interactions/      live DOM of verse sheet, settings, picker, search
@@ -68,6 +71,38 @@ parses USFM paragraph/poetry markers and writes `data/bibles.sqlite`. The
 `chapters.html` column is pre-rendered in the site's `cat7xG_*` markup shape,
 so the Rust renderer injects it verbatim.
 
+### YouVersion Platform API (optional, online)
+
+A second, opt-in source is the official YouVersion Platform REST API
+(`crates/bible-api`, `https://api.youversion.com/v1` — the Bible.com API).
+The bundled offline WEB remains the default everywhere; API mode only
+activates when a version is picked in the reader's Version panel.
+
+Setup (bring your own key — a key is never bundled or committed):
+
+1. Register an app at platform.youversion.com and copy its App Key. Accept
+   the publisher license for each version you want to read; only licensed
+   versions are listed and readable, everything else returns `403`.
+2. Provide the key either as an environment variable
+   (`YVP_APP_KEY=… dx serve --platform desktop`) or in the file
+   `~/.config/bible-app/youversion-app-key` (first line; `0600` recommended)
+   for packaged installs launched without a shell environment.
+3. In the reader, open Version (top bar) and pick a version. Chapters load
+   from `GET /v1/bibles/{id}/passages/{BOOK.CHAPTER}?format=html` with the
+   publisher attribution shown under the text; search results resolve
+   references through the passages endpoint.
+
+Licensing constraints baked into `bible-api`: responses are cached
+**in-memory only, per-user**, for exactly the `Cache-Control` max-age the
+server sends (`no-store`/`no-cache`/errors are never cached) — per the
+upstream rule that "caching is not a license to keep a copy". Nothing
+licensed is written to disk or bundled. Known limitations of this first
+cut: API HTML renders in the documented `[data-yv-sdk]` container with
+YouVersion's `bible.css`/Untitled Serif (verse-tap, highlights and reader
+settings transforms apply to the offline markup only), and search-box
+suggestions still come from the local WEB index. The pixel harness never
+uses the API (`BIBLE_FIXTURE` / fixture frames short-circuit locally).
+
 The fixture translation used by the pixel harness is the captured NIV chapter;
 it is dev-only and is not shipped as app content.
 
@@ -82,3 +117,4 @@ it is dev-only and is not shipped as app content.
 - [x] Interactions: verse sheet, reader settings, canonical book picker, search suggestions and full results page (live DOM observed via CDP; Note/Compare/Share are placeholders)
 - [x] All `href="#"` controls are prevented from navigating; Escape and click-outside dismiss overlays
 - [x] Packaging: icon, `.desktop`, PKGBUILD (AUR publication still needs a tag + real checksum)
+- [x] Optional YouVersion Platform (Bible.com) API source: licensed-version discovery, chapter HTML + attribution, reference search; offline WEB stays the default and fixture frames stay hermetic (live reading needs your own App Key — see "YouVersion Platform API" above)

@@ -14,5 +14,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+youversion-app-key
+**/youversion-app-key
 .DS_Store
 *.swp
