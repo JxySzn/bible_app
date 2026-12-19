@@ -1,5 +1,6 @@
 mod account;
 mod book_picker;
+mod companion;
 mod icons;
 mod icons_home;
 mod screens;
@@ -124,7 +125,7 @@ fn App() -> Element {
     let mut more_open = use_signal(|| false);
     let mut more_closing = use_signal(|| false);
     let mut audio_open = use_signal(|| false);
-    let mut companion_open = use_signal(|| false);
+    let mut companion_open = use_signal(|| true);
     let mut focus_mode = use_signal(|| false);
     let mut shortcuts_open = use_signal(|| false);
     let reader_settings_open = use_signal(|| false);
@@ -405,7 +406,7 @@ fn App() -> Element {
                     match *screen.read() {
                         Screen::Home => rsx! { Home { screen } },
                         Screen::Reader => rsx! {
-                            Reader { screen, fixture, yv_version, yv_label, book, number, books_open, reader_settings_open, account: account_state, on_highlight_changed, on_note_saved }
+                            Reader { screen, fixture, yv_version, yv_label, book, number, books_open, reader_settings_open, companion_open, account: account_state, on_highlight_changed, on_note_saved }
                         },
                         Screen::SearchResults => rsx! {
                             SearchResults { results_query, screen, book, number, fixture, yv_version, yv_label }

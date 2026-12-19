@@ -78,9 +78,6 @@ pub fn Shell(
                             shortcuts_open,
                         }
                     }
-                    if *companion_open.read() {
-                        CompanionPanel { companion_open, book, number }
-                    }
                     if *audio_open.read() {
                         AudioBar { audio_open }
                     }
@@ -285,17 +282,19 @@ fn TopBar(
         yv_label.read().clone()
     };
 
-    // Live reader: the idle search field holds the current reference. Fixture
-    // shots must stay byte-identical to the captured (empty) field.
-    let reference = if *fixture.read() || *screen.read() != Screen::Reader {
+    // Reader: the idle search field holds the current reference (the live
+    // fixture shows "Genesis 1").
+    let reference = if *screen.read() != Screen::Reader {
         String::new()
+    } else if *fixture.read() {
+        "Genesis 1".to_string()
     } else {
         let title = bible_store::book_title(&book.read()).unwrap_or("Bible");
         format!("{title} {}", number.read())
     };
 
     rsx! {
-        header { class: "relative z-sticky flex h-topbar w-full items-center gap-4 overflow-visible px-6 md:px-10 lg:sticky lg:top-0 over-dark:text-everwhite over-light:text-everblack",
+        header { class: "group/topbar relative top-0 z-sticky flex h-topbar w-full items-center gap-4 overflow-visible px-6 md:px-10 lg:sticky over-dark:text-everwhite over-light:text-everblack full-screen:not-has-[[data-reader-end-slot]:not(:empty)]:sticky",
             div {
                 class: "pointer-events-none absolute inset-0 z-hide bg-canvas/[0.97] backdrop-blur-[2px] dark:bg-canvas/[0.95] over-dark:bg-transparent over-light:bg-transparent",
                 aria_hidden: "true",
@@ -828,79 +827,6 @@ fn MoreMenu(
                         "Keyboard shortcuts"
                     }
                 }
-            }
-        }
-    }
-}
-
-#[component]
-fn CompanionPanel(
-    companion_open: Signal<bool>,
-    book: Signal<String>,
-    number: Signal<u16>,
-) -> Element {
-    // Explore is the captured default (fixture byte-identical); Notes lists
-    // this chapter's locally stored notes (synced when signed in).
-    let mut notes_tab = use_signal(|| false);
-    let show_notes = *notes_tab.read();
-    let chapter_notes = if show_notes {
-        crate::account::user_store()
-            .map(|s| s.notes_for_chapter(&book.read(), *number.read()))
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    rsx! {
-        aside {
-            class: "yv-companion-panel fixed end-10 top-[76px] bottom-[var(--audio-bar-h)] z-sticky flex w-[286px] flex-col rounded-16 bg-surface-elevated-primary p-4 shadow-light-2 dark:shadow-dark-4",
-            id: "reader-companion-panel",
-            style: "position:fixed;top:76px;right:40px;bottom:var(--audio-bar-h);width:286px;",
-            tabindex: "-1",
-            div { class: "flex h-10 shrink-0 items-center border-b-small border-solid border-subtle",
-                button { class: if show_notes { "text-16 text-secondary" } else { "font-bold text-16 text-primary" },
-                    r#type: "button",
-                    onclick: move |_| notes_tab.set(false),
-                    "Explore" }
-                button { class: if show_notes { "ms-5 font-bold text-16 text-primary" } else { "ms-5 text-16 text-secondary" },
-                    r#type: "button",
-                    onclick: move |_| notes_tab.set(true),
-                    "Notes" }
-                button {
-                    class: "ms-auto flex size-8 items-center justify-center rounded-full text-primary hover:bg-utility-active-selected",
-                    r#type: "button", aria_label: "Close companion panel",
-                    onclick: move |_| companion_open.set(false),
-                    span { class: "flex shrink-0 *:size-full size-5", dangerous_inner_html: icons::CLOSE }
-                }
-            }
-            div { class: "pbs-4",
-                label { class: "flex h-10 items-center gap-2 rounded-[9999px] bg-surface-elevated-secondary px-4",
-                    span { class: "flex shrink-0 *:size-full size-5 text-secondary", dangerous_inner_html: icons::SEARCH }
-                    input { class: "min-w-0 flex-1 bg-transparent text-14 text-primary outline-hidden",
-                        r#type: "search", placeholder: "Find verses containing..." }
-                }
-            }
-            if show_notes {
-                p { class: "pbs-2 text-11 font-medium uppercase text-tertiary", "Notes in this chapter" }
-                if chapter_notes.is_empty() {
-                    p { class: "pbs-2 text-14 text-secondary",
-                        "No notes yet. Tap a verse, then tap Note to write one."
-                    }
-                }
-                for note in chapter_notes.iter() {
-                    div { class: "yv-note-item",
-                        span { class: "text-12 font-bold text-primary",
-                            "{note.passage_id.clone().unwrap_or_default()}"
-                        }
-                        p { class: "mbe-0 text-14 text-primary", "{note.content}" }
-                    }
-                }
-            } else {
-                p { class: "pbs-2 text-11 font-medium uppercase text-tertiary", "Explanations, videos and more" }
-                for label in ["About this Book", "About this Chapter", "Keep Exploring"] {
-                    button { class: "flex w-full items-center justify-between rounded-8 px-1 py-3 text-start text-14 text-primary hover:bg-utility-active-selected",
-                        r#type: "button", "{label}" }
-                }
-                p { class: "pbs-2 pt-4 text-11 font-medium uppercase text-tertiary", "Related passages" }
             }
         }
     }

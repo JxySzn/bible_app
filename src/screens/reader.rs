@@ -11,7 +11,7 @@ use crate::icons;
 use crate::Screen;
 
 const READER_STYLE: &str = "font-family:\"Source Serif 4\", Georgia, \"Times New Roman\", serif;font-size:20px";
-const NAV_WRAP: &str = "pointer-events-none sticky bottom-[calc(var(--tabbar-h)+var(--audio-bar-h)+16px)] z-docked mx-auto flex w-full justify-between md:bottom-[calc(var(--tabbar-h)+var(--audio-bar-h)+80px)] reader-focus-mode:invisible max-w-[calc(100%-32px)] md:max-w-[min(776px,calc(100%-48px))]";
+const NAV_WRAP: &str = "pointer-events-none sticky bottom-[calc(var(--tabbar-h)+var(--audio-bar-h)+16px)] z-docked mx-auto flex w-full justify-between md:bottom-[calc(var(--tabbar-h)+var(--audio-bar-h)+80px)] full-screen:invisible max-w-[calc(100%-32px)] md:max-w-[min(776px,calc(100%-48px))]";
 const NAV_BTN: &str = "relative inline-flex items-center justify-center text-center font-bold leading-default no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-contrast aria-disabled:cursor-default size-12 bg-button-filled-on-canvas-fill text-primary hover:bg-button-filled-on-canvas-hovered-fill active:bg-button-filled-on-canvas-pressed-fill aria-disabled:bg-button-filled-on-canvas-disabled-fill aria-disabled:text-button-filled-on-canvas-disabled-text rounded-12";
 const CHEVRON: &str = r##"<svg aria-hidden="true" fill="none" height="24" viewbox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path clip-rule="evenodd" d="M9.65704 3.54297C9.26652 3.15244 8.63351 3.15244 8.24298 4.95703L15.286 12L8.24298 19.043C7.85246 19.4335 7.85246 20.0665 8.24298 20.457C8.63351 20.8476 9.65704 20.8476 9.65704 20.457L17.0535 13.0605C17.6393 12.4748 17.6393 11.5252 17.0535 10.9395L9.65704 3.54297Z" fill="currentColor" fill-rule="evenodd"></path></svg>"##;
 
@@ -72,6 +72,7 @@ pub fn Reader(
     number: Signal<u16>,
     books_open: Signal<bool>,
     reader_settings_open: Signal<bool>,
+    companion_open: Signal<bool>,
     account: Signal<crate::account::AccountState>,
     on_highlight_changed: EventHandler<(u32, String, Option<String>)>,
     on_note_saved: EventHandler<String>,
@@ -353,8 +354,8 @@ pub fn Reader(
                 }
             }
         }
-        div { class: "relative mbe-24 flex w-full items-stretch",
-            div { class: "min-w-0 flex-1",
+        div { class: "relative mbe-24 flex w-full items-stretch lg:justify-center",
+            div { class: "min-w-0 flex-1 lg:max-w-[888px]",
                 div { class: "relative w-full",
                     div { class: "px-6 md:px-10",
                         div { class: "mx-auto w-full max-w-[600px]",
@@ -403,39 +404,42 @@ pub fn Reader(
                             }
                         }
                     }
-                }
-            }
-        }
-        div { class: NAV_WRAP,
-            div { class: "pointer-events-auto",
-                a { class: NAV_BTN, href: "#", aria_label: "Previous Chapter",
-                    aria_disabled: if prev.is_none() && !use_fixture { "true" } else { "false" },
-                    onclick: move |evt| {
-                        evt.prevent_default();
-                        if let Some((b, n)) = go_prev.clone() {
-                            book.set(b);
-                            number.set(n);
+                    div { class: NAV_WRAP,
+                        div { class: "pointer-events-auto",
+                            a { class: NAV_BTN, href: "#", aria_label: "Previous Chapter",
+                                aria_disabled: if prev.is_none() && !use_fixture { "true" } else { "false" },
+                                onclick: move |evt| {
+                                    evt.prevent_default();
+                                    if let Some((b, n)) = go_prev.clone() {
+                                        book.set(b);
+                                        number.set(n);
+                                    }
+                                },
+                                span { class: "flex shrink-0 *:size-full size-6", style: "transform:rotate(180deg)",
+                                    dangerous_inner_html: CHEVRON
+                                }
+                            }
                         }
-                    },
-                    span { class: "flex shrink-0 *:size-full size-6", style: "transform:rotate(180deg)",
-                        dangerous_inner_html: CHEVRON
+                        div { class: "pointer-events-auto",
+                            a { class: NAV_BTN, href: "#", aria_label: "Next Chapter",
+                                aria_disabled: if next.is_none() && !use_fixture { "true" } else { "false" },
+                                onclick: move |evt| {
+                                    evt.prevent_default();
+                                    if let Some((b, n)) = go_next.clone() {
+                                        book.set(b);
+                                        number.set(n);
+                                    }
+                                },
+                                span { class: "flex shrink-0 *:size-full size-6",
+                                    dangerous_inner_html: CHEVRON
+                                }
+                            }
+                        }
                     }
                 }
             }
-            div { class: "pointer-events-auto",
-                a { class: NAV_BTN, href: "#", aria_label: "Next Chapter",
-                    aria_disabled: if next.is_none() && !use_fixture { "true" } else { "false" },
-                    onclick: move |evt| {
-                        evt.prevent_default();
-                        if let Some((b, n)) = go_next.clone() {
-                            book.set(b);
-                            number.set(n);
-                        }
-                    },
-                    span { class: "flex shrink-0 *:size-full size-6",
-                        dangerous_inner_html: CHEVRON
-                    }
-                }
+            if *companion_open.read() {
+                crate::companion::CompanionPanel { companion_open, book, number }
             }
         }
         if !use_fixture {
