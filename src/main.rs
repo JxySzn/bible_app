@@ -1,6 +1,7 @@
 mod account;
 mod book_picker;
 mod icons;
+mod icons_home;
 mod screens;
 mod search_panel;
 mod shell;
@@ -11,11 +12,15 @@ use dioxus::prelude::*;
 use std::path::PathBuf;
 use screens::{home::Home, reader::Reader, search::SearchResults};
 
-const HOME_CSS: Asset = asset!("/assets/css/site.css");
-const READER_PAGE_CSS: Asset = asset!("/assets/css/reader-page.css");
-const READER_MODULE_CSS: Asset = asset!("/assets/css/reader-module.css");
-const FONTS_CSS: Asset = asset!("/assets/css/fonts-local.css");
-const APP_UI_CSS: Asset = asset!("/assets/css/app-ui.css");
+// The vendored Tailwind sheets must not be re-minified: the built-in
+// lightningcss pass rewrites `@media (min-width: 640px)` to the range syntax
+// `@media (width>=640px)`, which WebKitGTK 4.1 does not understand (every
+// responsive `md:`/`lg:` utility would silently stop applying).
+const HOME_CSS: Asset = asset!("/assets/css/site.css", AssetOptions::css().with_minify(false));
+const READER_PAGE_CSS: Asset = asset!("/assets/css/reader-page.css", AssetOptions::css().with_minify(false));
+const READER_MODULE_CSS: Asset = asset!("/assets/css/reader-module.css", AssetOptions::css().with_minify(false));
+const FONTS_CSS: Asset = asset!("/assets/css/fonts-local.css", AssetOptions::css().with_minify(false));
+const APP_UI_CSS: Asset = asset!("/assets/css/app-ui.css", AssetOptions::css().with_minify(false));
 
 /// Top-level screens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -350,14 +355,19 @@ fn App() -> Element {
         ));
     });
 
-    // Every stylesheet is linked once, up front. Switching screens must never
-    // add/remove a <link> or the webview renders the new screen unstyled while
-    // it fetches and parses the replacement sheet.
+    // The live site ships a separate Tailwind bundle per route. Both bundles
+    // define the same base utilities (`.flex`, `.hidden`, …) with different
+    // subsets of responsive variants; linking them together lets the later
+    // sheet's base rule override the earlier sheet's `md:`/`lg:` variant.
+    // Home keeps its own sheet; the reader adds its route + module sheets.
+    // Both are preloaded so switching screens never flashes unstyled content.
     rsx! {
         document::Stylesheet { href: FONTS_CSS }
         document::Stylesheet { href: HOME_CSS }
-        document::Stylesheet { href: READER_PAGE_CSS }
-        document::Stylesheet { href: READER_MODULE_CSS }
+        if *screen.read() == Screen::Reader {
+            document::Stylesheet { href: READER_PAGE_CSS }
+            document::Stylesheet { href: READER_MODULE_CSS }
+        }
         document::Stylesheet { href: APP_UI_CSS }
         div {
             class: if *dark.read() { "dark" } else { "" },

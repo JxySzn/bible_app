@@ -1,25 +1,20 @@
-//! The landing home. Every class string is copied from the captured DOM so the
-//! vendored Tailwind stylesheet applies byte-for-byte.
+//! The landing home, re-based on the live bible.com DOM (captured 2026-12-19
+//! by `tools/live_capture.py`). Every class string is copied from that DOM so
+//! the vendored Tailwind stylesheet applies byte-for-byte.
 
 use dioxus::prelude::*;
 
+use crate::icons_home::{BOOK, CHEVRON_RIGHT, COMMENT, HEART, SHARE, SUN};
 use crate::Screen;
 
-const HERO_256: Asset = asset!("/assets/img/image.b74ec57b.png");
-const HERO_384: Asset = asset!("/assets/img/image.b1aa0987.png");
-const HERO_640: Asset = asset!("/assets/img/image.6a4f3c41.png");
-const HERO_750: Asset = asset!("/assets/img/image.9970e6c6.png");
-const HERO_828: Asset = asset!("/assets/img/image.a10dd286.png");
-const HERO_1080: Asset = asset!("/assets/img/image.fd24aa2f.png");
-const HERO_1200: Asset = asset!("/assets/img/image.9907235e.png");
-const HERO_1920: Asset = asset!("/assets/img/image.fe0813be.png");
-const HERO_2048: Asset = asset!("/assets/img/image.b3487912.png");
-const HERO_3840: Asset = asset!("/assets/img/image.7b666236.png");
-const VERSE_BG: Asset = asset!("/assets/images/home/bg-verseAbout.png");
+const VOTD_BG: Asset = asset!("/assets/live/507cecb5625d8490.jpg");
+const VERSE_BG: Asset = asset!("/assets/images/home/bg-verseAbout.svg");
 
-const BTN_FILLED: &str = "relative items-center justify-center text-center font-bold leading-default no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-contrast aria-disabled:cursor-default min-h-12 gap-1 text-16 rounded-full px-6 bg-button-contrast-fill text-inverted hover:bg-button-contrast-hovered-fill active:bg-button-contrast-pressed-fill aria-disabled:bg-button-contrast-disabled-fill aria-disabled:text-button-contrast-disabled-text flex w-max";
-const BTN_STROKED: &str = "relative items-center justify-center text-center font-bold leading-default no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-contrast aria-disabled:cursor-default min-h-12 gap-1 text-16 rounded-full px-6 border-small border-solid border-button-stroked-contrast-stroke text-primary hover:bg-button-stroked-contrast-hovered-fill hover:text-inverted active:bg-button-stroked-contrast-pressed-fill active:text-inverted aria-disabled:border-button-stroked-contrast-disabled-stroke aria-disabled:bg-transparent aria-disabled:text-button-stroked-contrast-disabled-text flex w-max";
+const BTN_BRAND: &str = "relative inline-flex items-center justify-center text-center font-bold leading-default no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-contrast aria-disabled:cursor-default min-h-12 gap-1 text-16 rounded-full ps-5 pe-6 bg-button-brand-fill text-everwhite hover:bg-button-brand-hovered-fill active:bg-button-brand-pressed-fill aria-disabled:bg-button-brand-disabled-fill aria-disabled:text-button-brand-disabled-text";
+const BTN_STROKED: &str = "relative inline-flex items-center justify-center text-center font-bold leading-default no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-contrast aria-disabled:cursor-default min-h-12 gap-1 text-16 rounded-full px-6 border-small border-solid border-button-stroked-contrast-stroke text-primary hover:bg-button-stroked-contrast-hovered-fill hover:text-inverted active:bg-button-stroked-contrast-pressed-fill active:text-inverted aria-disabled:border-button-stroked-contrast-disabled-stroke aria-disabled:bg-transparent aria-disabled:text-button-stroked-contrast-disabled-text";
 const CHIP: &str = "relative items-center justify-center text-center font-bold leading-default no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-contrast aria-disabled:cursor-default min-h-12 gap-1 text-16 rounded-full px-6 border-small border-solid active:bg-button-stroked-contrast-pressed-fill active:text-inverted aria-disabled:border-button-stroked-contrast-disabled-stroke aria-disabled:bg-transparent aria-disabled:text-button-stroked-contrast-disabled-text flex w-max border-grayscale-white text-everwhite hover:bg-grayscale-white/5 hover:text-everwhite md:flex md:h-12 md:px-6";
+const STAT_ITEM: &str = "flex flex-col items-center gap-1 text-center whitespace-nowrap text-everwhite/73";
+const STAT_VALUE: &str = "font-regular leading-default text-13 md:text-16";
 
 const TOPICS: &[&str] = &[
     "Love", "Strength", "Healing", "Anxiety", "Hard Times", "Anger", "Life", "Faith",
@@ -27,76 +22,105 @@ const TOPICS: &[&str] = &[
     "Death", "Family", "Marriage",
 ];
 
-fn hero_srcset() -> String {
-    format!(
-        "{s} 256w, {m} 384w, {l} 640w, {xl} 750w, {a} 828w, {b} 1080w, {c} 1200w, {d} 1920w, {e} 2048w, {f} 3840w",
-        s = HERO_256, m = HERO_384, l = HERO_640, xl = HERO_750, a = HERO_828,
-        b = HERO_1080, c = HERO_1200, d = HERO_1920, e = HERO_2048, f = HERO_3840,
-    )
-}
-
 #[component]
 pub fn Home(screen: Signal<Screen>) -> Element {
     rsx! {
         div { class: "px-6 md:px-10",
             div { class: "relative mx-auto mbe-20 flex w-full max-w-container-xl flex-col gap-4",
-                section { class: "flex max-h-[325px] w-full flex-col items-center justify-start gap-4 overflow-visible md:max-h-[unset] md:flex-row md:items-center md:gap-0",
-                    div { class: "md:my-32 md:flex-1 md:ps-[56px]",
-                        h1 { class: "max-w-[298px] text-center font-ivypresto-headline text-48 leading-comfy font-regular md:max-w-[748px] md:text-start md:text-[72px]/[110%]",
-                            "The "
-                            span { class: "text-utility-brand-accent", "Holy Bible." }
-                            " For "
-                            i { class: "italic", "Everyone." }
-                            " 100% Free."
-                        }
-                    }
-                    img {
-                        alt: "",
-                        width: "434",
-                        height: "424",
-                        decoding: "async",
-                        class: "h-auto max-h-[209px] min-h-[185px] w-auto max-w-full md:h-[clamp(209px,25.75vw_+_44px,415px)] md:max-h-[unset] md:w-auto md:object-contain",
-                        style: "color:transparent",
-                        sizes: "(max-width: 767px) 178px, 33vw",
-                        srcset: hero_srcset(),
-                        src: HERO_3840,
-                    }
-                }
-                div { class: "flex w-full flex-col gap-4 bg-canvas text-center md:flex-row md:text-left",
-                    div { class: "flex-1 flex-col rounded-24 bg-surface-primary px-6 py-12 md:rounded-16 md:px-16 md:py-16",
-                        h2 { class: "font-bold text-25 md:text-31 leading-[1.2]", "Read the Bible Online" }
-                        p { class: "font-regular leading-loose text-16 md:text-20 mbs-4 mbe-4",
-                            "Trusted translations, in your language."
-                        }
-                        div { class: "flex justify-center gap-6 md:justify-start",
-                            a { class: BTN_FILLED, href: "#",
-                                onclick: move |evt| {
-                                    evt.prevent_default();
-                                    screen.set(Screen::Reader);
-                                },
-                                span { "Start Reading" }
+                section { class: "w-full",
+                    div { class: "flex flex-col gap-4 md:grid md:grid-cols-12 md:items-end md:gap-x-6 md:py-10",
+                        div { class: "flex min-w-0 flex-col justify-end gap-6 py-10 md:col-span-6 md:py-0 lg:col-span-7",
+                            div { class: "flex flex-col gap-3",
+                                h1 { class: "flex flex-col font-ivypresto-headline leading-comfy font-regular tracking-[-0.03em] wrap-break-word hyphens-auto",
+                                    span { class: "text-39 italic", "The Holy" }
+                                    span { class: "text-119", "Bible" }
+                                }
+                                h2 { class: "font-regular leading-default text-25 tracking-[-0.005em] md:text-25",
+                                    "Read the Bible Online"
+                                }
                             }
-                            a { class: BTN_STROKED, href: "#",
+                            div { class: "flex flex-wrap gap-4",
+                                a {
+                                    class: BTN_BRAND,
+                                    href: "#",
+                                    onclick: move |evt| {
+                                        evt.prevent_default();
+                                        screen.set(Screen::Reader);
+                                    },
+                                    span {
+                                        class: "flex shrink-0 *:size-full size-6",
+                                        aria_hidden: "true",
+                                        dangerous_inner_html: BOOK,
+                                    }
+                                    span { class: "", "Start Reading" }
+                                }
+                                a {
+                                    class: BTN_STROKED,
+                                    href: "#",
+                                    onclick: move |evt| evt.prevent_default(),
+                                    span { class: "", "Listen" }
+                                }
+                            }
+                        }
+                        div { class: "md:col-span-6 lg:col-span-5",
+                            a {
+                                class: "group/votd relative isolate flex flex-col overflow-hidden rounded-16 bg-surface-everblack text-everwhite no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-contrast",
+                                href: "#",
                                 onclick: move |evt| evt.prevent_default(),
-                                span { "Listen" }
+                                img {
+                                    alt: "",
+                                    fetchpriority: "high",
+                                    loading: "eager",
+                                    decoding: "async",
+                                    "data-nimg": "fill",
+                                    class: "-z-10 object-cover",
+                                    style: "position:absolute;height:100%;width:100%;left:0;top:0;right:0;bottom:0;color:transparent",
+                                    sizes: "(min-width: 62rem) 500px, (min-width: 40rem) 50vw, 100vw",
+                                    src: VOTD_BG,
+                                }
+                                div {
+                                    class: "absolute inset-0 -z-10 bg-[rgb(10_10_10/0.54)]",
+                                    aria_hidden: "true",
+                                }
+                                div { class: "flex flex-col gap-12 p-6",
+                                    div { class: "flex items-start gap-3",
+                                        h2 { class: "font-bold text-16 md:text-20 leading-default flex-1 text-everwhite/73",
+                                            "Verse of the Day"
+                                        }
+                                        span { dangerous_inner_html: SUN }
+                                    }
+                                    p { class: "font-bold text-31 leading-[1.15] tracking-[-0.004em] text-center text-shadow-(--shadow-light-2) md:text-31",
+                                        "Isaiah 7:14"
+                                    }
+                                }
+                                div { class: "flex min-h-24 items-center justify-between bg-linear-to-b from-surface-everblack/0 to-surface-everblack/80 p-6",
+                                    span { class: "inline-flex min-h-12 items-center rounded-full bg-adaptive-gray-10-on-dark px-6 text-16 leading-default font-bold text-everwhite backdrop-blur-[25px] group-hover/votd:bg-surface-everwhite/20 group-active/votd:bg-adaptive-gray-5-on-dark",
+                                        "Read"
+                                    }
+                                    ul { class: "contents", role: "list",
+                                        li { class: STAT_ITEM,
+                                            span { dangerous_inner_html: HEART }
+                                            span { class: STAT_VALUE, aria_hidden: "true", "632K" }
+                                            span { class: "sr-only", "Likes: 632K" }
+                                        }
+                                        li { class: STAT_ITEM,
+                                            span { dangerous_inner_html: COMMENT }
+                                            span { class: STAT_VALUE, aria_hidden: "true", "14.6K" }
+                                            span { class: "sr-only", "Comments: 14.6K" }
+                                        }
+                                        li { class: STAT_ITEM,
+                                            span { dangerous_inner_html: SHARE }
+                                            span { class: STAT_VALUE, aria_hidden: "true", "186.9K" }
+                                            span { class: "sr-only", "Shares: 186.9K" }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                    div { class: "flex-1 flex-col rounded-24 bg-surface-primary px-6 py-12 md:rounded-16 md:px-16 md:py-16",
-                        h2 { class: "font-bold text-25 md:text-31 leading-[1.2]", "Today's Bible Verse" }
-                        p { class: "font-regular leading-loose text-16 md:text-20 mbs-4 mbe-4",
-                            "Encouragement from Scripture. For you."
-                        }
-                        a { class: format!("mx-auto flex w-max font-aktiv-grotesk md:mx-0 {BTN_FILLED}"), href: "#",
-                            onclick: move |evt| {
-                                evt.prevent_default();
-                                screen.set(Screen::Reader);
-                            },
-                            span { "Read Now" }
-                        }
-                    }
                 }
-                div { class: "min-h-[368px] w-full rounded-16 bg-cover bg-right-top bg-no-repeat px-6 pbs-12 pbe-12 md:pbs-20 md:pbe-20",
+                div {
+                    class: "min-h-[368px] w-full rounded-16 bg-canvas-dark bg-cover bg-right-top bg-no-repeat px-6 pbs-12 pbe-12 md:pbs-20 md:pbe-20",
                     style: format!("background-image:url({VERSE_BG})"),
                     h2 { class: "font-bold text-25 md:text-31 leading-[1.2] text-center text-everwhite",
                         "Bible Verses About..."
@@ -106,9 +130,17 @@ pub fn Home(screen: Signal<Screen>) -> Element {
                             li {
                                 a { class: CHIP, href: "#",
                                     onclick: move |evt| evt.prevent_default(),
-                                    span { "{topic}" }
+                                    span { class: "", "{topic}" }
                                 }
                             }
+                        }
+                    }
+                }
+                // Top edge of the Videos card; only its first pixels are above the fold.
+                div { class: "w-full rounded-16 bg-surface-primary",
+                    div { class: "mx-auto w-full max-w-[1090px] px-6 pbs-16 pbe-16",
+                        div { class: "mbe-4 flex items-center gap-3 pe-6",
+                            h2 { class: "font-bold text-16 md:text-20 leading-default", "Videos" }
                         }
                     }
                 }
